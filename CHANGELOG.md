@@ -12,7 +12,7 @@ This file tracks notable repo changes in progress on this branch.
 
 ### Verification
 
-- Exercise the bundled missing-file example from the assembled Linux CLI archive before publishing.
+- Exercise the bundled missing-file example from the assembled Linux CLI archive before publishing. Both fresh public CLI downloads also passed checkout-free replay. [Verification record](docs/alpha-validation.md#published-alpha5--2026-12-01)
 
 - Verify the published alpha.4 ARM64 package on the existing Roots development setup: read-only health, completed-open capture, shutdown and public-CLI replay PASS; recorded files/Git edits and logical database contents preserved, initial Roots service state restored. Record the external HTTPS mirror adjustment and concurrent unrelated Docker activity in the [pilot receipt](docs/roots-pilot-2026-11-28.md).
 

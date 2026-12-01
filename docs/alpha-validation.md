@@ -1,8 +1,46 @@
 # In-container alpha validation
 
-## Alpha.5 release verification
+## Published alpha.5 — 2026-12-01
 
-The [tag workflow](https://github.com/givtaj/ebpf-tracker/actions/workflows/release.yml?query=branch%3Av0.2.0-alpha.5) tests the two native runtime packages and runs `ebpf-tracker replay --example` from the assembled Linux archive with a fresh cache. The expected result is one successful control open and one `ENOENT` from `axum-worker`. The [release verification record on main](https://github.com/givtaj/ebpf-tracker/blob/main/docs/alpha-validation.md) tracks the subsequent public downloads.
+**Passed.** Both publicly downloadable host CLIs replayed the bundled Axum
+example from an external directory using a fresh viewer cache. The annotated
+tag `v0.2.0-alpha.5` points to `cd35af3ec6789a4997bb7c1648e442c64411a987`.
+GitHub published the prerelease at 19:30:56 UTC. [Release and downloads](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.5)
+
+The pre-tag CI, tag CI and all seven release jobs passed. The release included
+native Bookworm package acceptance on amd64 and arm64. The assembly job also ran
+the embedded example from the unpacked CLI on a native Linux x86_64 runner.
+[Pre-tag CI](https://github.com/givtaj/ebpf-tracker/actions/runs/46724629076) · [Tag CI](https://github.com/givtaj/ebpf-tracker/actions/runs/46725357266) · [Release workflow](https://github.com/givtaj/ebpf-tracker/actions/runs/46725357271) · [Installed Linux archive gate](https://github.com/givtaj/ebpf-tracker/actions/runs/46725357271/job/142927349862)
+
+### Fresh public binary checks
+
+| Download | Environment and observed result |
+| --- | --- |
+| Intel macOS CLI | Ran `ebpf-tracker replay --example` on Apple Silicon macOS 27.2.1 with Node.js 22.20.0. Both the viewer script and example JSONL came from the newly populated cache. Ctrl-C closed the listener. |
+| Linux x86_64 CLI | Ran the downloaded binary in an unprivileged x86_64 Bookworm container under emulation on an ARM64 Docker host, with Node.js 22.23.5 and external networking disabled. Only the public archive and verification script were mounted. The CLI loaded its embedded sample from the fresh cache. |
+
+Both binaries reported `0.2.0-alpha.5`. The loopback viewer listed the bundled
+example and reported **one failed open, one successful open and zero unknown
+outcomes**. The worker `axum-worker` opened `/data/file-open-control.txt`
+successfully and received `-2` / `ENOENT` opening
+`/data/fixture-missing-input.txt`. Neither replay invoked Docker. Browser
+openers were stubbed for these checks and results were read from the viewer's
+HTTP response. Both processes ran without a project checkout or a user-supplied trace.
+
+### Public asset integrity
+
+All five files were downloaded anonymously from the release. Their sizes and
+SHA-256 digests matched GitHub's published metadata. The four binary assets also
+matched the original `SHA256SUMS`. Both archives passed payload inspection and
+both Debian packages passed the package metadata, payload and ELF checks.
+
+| Asset | SHA-256 |
+| --- | --- |
+| `SHA256SUMS` | `a7c4af6749b9c245d2ef2d6c4cbbe39b6362e79773783a0cc602d69c0af0ecaf` |
+| `ebpf-tracker-runtime_0.2.0-alpha.5_amd64.deb` | `e549528eaf2e2976a7e152043ccc8fb6a7b247011509c69eefea1dbcb2f7ca95` |
+| `ebpf-tracker-runtime_0.2.0-alpha.5_arm64.deb` | `69fa7f0c7c0c988a42dc514adc06be4563d248ef92b83492fad79509a194fe89` |
+| `ebpf-tracker-v0.2.0-alpha.5-x86_64-apple-darwin.tar.gz` | `01eb1e2801bf9206270eb56029731b2743455d26b4a87cbd2153684609b6c5ba` |
+| `ebpf-tracker-v0.2.0-alpha.5-x86_64-unknown-linux-gnu.tar.gz` | `91b46a012329b2e2241403267bf5726aacc18a4cdcb2f3b4513c676afe248567` |
 
 ## Published alpha.4 — 2026-11-28
 

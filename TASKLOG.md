@@ -14,7 +14,7 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ### Alpha.5 release
 
-- 2026-12-01 | Task: Publish the onboarding changes as alpha.5 and verify the downloaded CLI's bundled replay outside a checkout | Owner: Codex with release documentation and installed-binary verification reviewers | Status: release preparation | Output: tagged release, public archives and alpha validation record
+- 2026-12-01 | Task: Publish the onboarding changes as alpha.5 and verify the downloaded CLI's bundled replay outside a checkout | Owner: Codex with release documentation and installed-binary verification reviewers | Status: completed. Exact-tag workflow and native gates passed. Both public CLI archives replayed the embedded example with fresh caches and zero Docker calls. | Output: v0.2.0-alpha.5 and `docs/alpha-validation.md`
 
 ### First-run experience
 
