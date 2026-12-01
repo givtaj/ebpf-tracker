@@ -1,48 +1,56 @@
 # ebpf-tracker
 
-> **Axum-on-Docker alpha: `0.2.0-alpha.4`.** Trace one trusted Rust API
-> service by installing an agent inside its existing Bookworm image.
-> See [release downloads](https://github.com/givtaj/ebpf-tracker/releases),
-> the [installation guide](./docs/in-container.md), and [alpha scope](./docs/alpha-scope.md).
+Find out which file a containerized Rust API tried to open and what Linux returned.
+The Axum-on-Docker alpha records selected system calls from one API process tree
+during a development or CI session. Save the trace as JSON Lines and inspect it
+locally after the container stops. [Download alpha.4](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.4)
 
-Alpha.4 adds a focused
-[missing-file debugging example](./examples/axum-container/README.md): inspect
-a failed file open, its path, process and error in a saved capture. Legacy
-captures without file-open results remain explicitly unknown.
+## Try a missing-file investigation
 
-The in-container `ebpf-tracker-agent` starts your API, records selected syscall
-activity from its process tree, and writes replayable JSONL. Install the
-Bookworm runtime package, set the agent as the entrypoint, and enable the
-tracing Compose override. Your API keeps its image's libraries, network,
-environment, ports, and database connections. The collector runs as root;
-the agent starts the API as its existing non-root user with capabilities dropped.
-The alpha.4 release requires native validation of both Bookworm **amd64** and
-**arm64** runtime packages. Select the package for the application's native
-Linux architecture; see [release verification](./docs/alpha-validation.md) for
-publication status and evidence.
+From the root of this checkout, run the viewer with Node.js. This reads a
+synthetic example locally and requires no Docker, Rust build, or tracing privileges.
 
-The alpha records one API process lifetime during a bounded development or CI
-test session, then saves its capture for local replay. Stopping the traced
-container stops the API and flushes the capture. The current probes do not
-provide HTTP route, request ID, latency, or per-request attribution. The example
-uses a separate synthetic Axum/PostgreSQL stack. A bounded, source-built ARM64
-[Roots pilot](./docs/roots-pilot-2026-11-25.md) separately verified health,
-process activity, shutdown, and replay.
+```sh
+node crates/ebpf-tracker-viewer/assets/live-trace-matrix.js \
+  --replay crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl
+```
 
-The existing host `ebpf-tracker` CLI also wraps commands in its own managed
-Docker runtime and provides offline replay. `attach docker` remains a scaffold;
-it is not used by the in-container integration.
+Open the loopback URL printed in your terminal and select **Inspect failed
+file opens**. Find `axum-worker` and `/data/fixture-missing-input.txt`. Linux returned
+`-2` (`ENOENT`, no such file or directory). Under **Recent Events**, compare
+`/data/file-open-control.txt`, which opened successfully. Press Ctrl-C in the
+terminal to close the viewer. [Inspect the two open records](./crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl)
 
-New cloud-attach, host-monitoring, general Node.js workload, perf, AI, dataset,
-and OTLP feature work is deferred while this Axum workflow is refined.
-Existing commands remain available for experimentation.
+![Failed File Opens shows one successful open and one failure. The axum-worker failure row gives the missing path, ENOENT and return value -2.](./docs/images/failed-file-opens.png)
 
-For Rust apps, trace `cargo run` when build and dependency activity is part of
-the session you want to inspect. When the goal is app-only behavior, build the
-Linux binary first and run `ebpf-tracker ./target/release/<binary> ...` so the
-trace is not dominated by Cargo, compiler, or registry-cache activity. On macOS,
-that app binary must still be built for Linux, for example on a remote Linux
-host or inside a compatible container.
+If you installed the CLI from this checkout, `ebpf-tracker replay --example`
+opens the same example from any directory. With the published alpha.4 CLI,
+pass the downloaded [sample file](./crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl)
+to `ebpf-tracker replay axum-missing-file.jsonl`. Both commands use Node.js on the host.
+
+## Choose a workflow
+
+| What do you want to do? | What you need | Start here |
+| --- | --- | --- |
+| Inspect a saved capture | Host CLI and Node.js. Alpha.4 has CLI archives for Linux x86_64 and Intel macOS. On Apple Silicon you can use the Node.js command above or build the CLI from source. | [Replay controls](./docs/cli.md#dashboard-demo-and-replay) |
+| Reproduce the failed open with a real collector | An isolated, trusted Docker host with Linux kernel tracing, privileged containers and host PID access. The fixture runs its own Axum API and PostgreSQL. | [Run the Axum example](./examples/axum-container/README.md) |
+| Trace your own Axum API | Debian 12 Bookworm app image, existing non-root app user and the same isolated Docker setup. Choose the runtime package for native Linux amd64 or arm64. | [Install the agent and collect a trace](./docs/in-container.md) |
+| Trace a trusted Rust or Node command | The host CLI wraps the command in its own privileged Docker runtime and mounts the project read-write. | [Command tracing and configuration](./docs/cli.md#run-mode) |
+
+## What a trace can tell you
+
+The in-container agent starts the API as its existing non-root user and records
+`execve`, `openat`, `write` and `connect` activity until the API exits. Stopping
+the traced container stops the API and flushes the capture. In alpha.4 a
+completed open includes the kernel return value and errno. Earlier captures
+and command-mode open attempts have **unknown** outcomes. A successful open
+establishes that a file descriptor was obtained. Request identity, file contents,
+remote addresses and HTTP latency are outside the capture. [Event format](./crates/ebpf-tracker-events/README.md)
+
+The tagged amd64 and arm64 release tests each recorded four missing-file
+failures and five successful control opens during the synthetic Axum test.
+A separate ARM64 Roots pilot exercised a health request and shutdown.
+[Release test results](./docs/alpha-validation.md) · [Roots pilot](./docs/roots-pilot-2026-11-28.md)
 
 ## Read This Before Running It
 
@@ -66,129 +74,12 @@ custom bpftrace `--probe` fails closed unless the operator supplies
 observation; it does not add containment. See [SECURITY.md](./SECURITY.md) for
 the full trust and data boundary.
 
-## Golden Workflow
+## Other tools
 
-For the focused API-container workflow, follow the
-[Dockerfile, Compose, and CI installation guide](./docs/in-container.md).
-Use a matching release package, or build it and run its isolated live
-acceptance example on the same native architecture:
-
-```bash
-bash scripts/build-runtime-deb.sh --platform linux/amd64 --output-dir dist/runtime
-bash scripts/in-container-smoke.sh \
-  --package dist/runtime/ebpf-tracker-runtime_0.2.0~alpha.4_amd64.deb
-```
-
-For a native arm64 Docker engine, use `linux/arm64` and the `_arm64.deb` package.
-Both paths require compatible Linux kernel tracing facilities. See the
-[alpha scope](./docs/alpha-scope.md) for the current verification evidence.
-
-The original command-tracing and replay workflow is also available.
-Build the host CLI from this checkout:
-
-```bash
-cargo install --path . --locked
-ebpf-tracker --version
-```
-
-Then record the bundled demo and replay it:
-
-```bash
-ebpf-tracker demo --emit jsonl session-io-demo > trace.jsonl
-ebpf-tracker replay trace.jsonl
-```
-
-Source installation needs Rust (plus `pkg-config` and OpenSSL development
-headers on Linux). Recording needs a running Docker engine with privileged
-containers and Linux/eBPF support. The first recording builds the runtime
-image. The bundled Rust demos also require Cargo on the host for their cleanup
-step, including when using a downloaded binary. Replay and the dashboard need
-Node.js on the host; replay does not start Docker. Application and build output stays on `stderr`; normalized
-trace records go to the JSONL file. The demo enables all four probes.
-
-Prebuilt host CLI archives target Linux x86_64 and Intel macOS. The ARM64
-runtime `.deb` installs the in-container agent; it is not an ARM64 host CLI.
-Build the host CLI from source on other host architectures.
-
-For your own project, copy [`ebpf-tracker.toml.example`](./ebpf-tracker.toml.example)
-to `ebpf-tracker.toml`, then run:
-
-```bash
-ebpf-tracker --config ebpf-tracker.toml --emit jsonl cargo run > trace.jsonl
-# Or: ebpf-tracker --config ebpf-tracker.toml --emit jsonl npm test > trace.jsonl
-ebpf-tracker replay trace.jsonl
-```
-
-Without a config, only `execve` is enabled. These are syscall attempts: the
-trace does not prove I/O success, report remote connection addresses, or
-measure application latency.
-
-Expect records shaped like these (timestamps, PIDs, ordering, and surrounding
-build-tool events vary):
-
-```json
-{"type":"session","timestamp_unix_ms":1774500000000,"demo_name":"session-io-demo","product_name":"ebpf-tracker"}
-{"type":"syscall","timestamp_unix_ms":1774500000100,"kind":"execve","comm":"cargo","pid":1008}
-{"type":"syscall","timestamp_unix_ms":1774500000200,"kind":"open_at","comm":"session-io-demo","pid":1012,"file":"input/message.txt"}
-{"type":"syscall","timestamp_unix_ms":1774500000300,"kind":"connect","comm":"session-io-demo","pid":1012,"fd":3}
-```
-
-The raw probe spelling is `openat`; the normalized JSON enum value is
-`open_at`; aggregate metric names use `openat`. See the
-[event contract](./crates/ebpf-tracker-events/README.md) before building a
-consumer.
-
-For the browser experience, run this separately:
-
-```bash
-ebpf-tracker demo --dashboard session-io-demo
-```
-
-## Current Scope
-
-The focused alpha supports the in-container Bookworm package described above.
-The original command-mode behavior remains available:
-
-- **Workloads:** trusted Rust and Node.js projects whose commands work in the
-  bundled Debian Bookworm runtime images (`rust:1-bookworm` and
-  `node:22-bookworm`). Host-installed tools and native dependencies are not
-  automatically available in those containers.
-- **Collection:** `bpftrace` for the alpha workflow; `perf trace` remains an
-  experimental alternate transport outside the alpha contract.
-- **Events:** `execve`, `openat`, `write`, and `connect`, with `execve` as the
-  default when no config enables additional probes.
-- **Scope:** the complete wrapped session, so build tools and child processes
-  are expected. This is not app-only profiling.
-- **Platforms:** Docker must expose the required Linux kernel tracing features.
-  Native non-Linux execution is not supported; Docker Desktop behavior depends
-  on its Linux VM and Docker configuration.
-- **Packaging:** the root package and workspace crates are `publish = false`;
-  install from a checkout or Git tag rather than crates.io.
-
-The terminal monitor is a separate, read-only host snapshot:
-
-```bash
-ebpf-tracker monitor --once --no-clear
-```
-
-It does not start the privileged tracing runtime. See
-[Host Monitoring](./docs/host-monitoring.md).
-
-## Attach Status
-
-`attach` is experimental and has two materially different behaviors:
-
-| Target and backend | Behavior today |
-| --- | --- |
-| `k8s` + `inspektor-gadget` | Live `kubectl gadget` execution |
-| `aws-eks` + `inspektor-gadget` | Live EKS kubeconfig update plus `kubectl gadget` execution; EC2-backed nodes only |
-| `k8s`/`aws-eks` + `tetragon` | Scaffold: prints a plan and does not attach |
-| `docker`/`aws-ecs` + `inspektor-gadget` | Scaffold: prints a plan and does not attach |
-| `docker`/`aws-ecs` + `tetragon` | Rejected as unsupported |
-
-A scaffold command may exit successfully after printing its plan; that is not
-evidence that tracing occurred. The exact prerequisites and commands are in
-the [CLI guide](./docs/cli.md#attach-mode-experimental).
+The host CLI also offers a [read-only host snapshot](./docs/host-monitoring.md).
+Experimental attach commands have different behavior by backend. For Docker,
+`attach docker` prints a plan. The Axum workflow above uses an installed
+agent as its container entrypoint. [Attach support by backend](./docs/cli.md#attach-mode-experimental)
 
 ## Workspace Map
 
@@ -209,24 +100,10 @@ the [CLI guide](./docs/cli.md#attach-mode-experimental).
 
 See [Architecture](./architecture.md) for the data flow and trust boundaries.
 
-## More Workflows
+## Further reading
 
-Detailed install, run, config, dashboard, and attach behavior belongs in the
-[CLI guide](./docs/cli.md). Additional runnable examples are indexed under
-[`examples/`](./examples/README.md), including:
-
-- [`session-io-demo`](./examples/session-io-demo/README.md): build-time and
-  runtime file, network, and output activity;
-- [`postcard-generator-rust`](./examples/postcard-generator-rust/README.md);
-  and
-- [`postcard-generator-node`](./examples/postcard-generator-node/README.md).
-
-Maintainer-facing customer journeys are specified in
-[Customer UX E2E](./docs/customer-ux-e2e.md). A real external-project example
-is documented in [Trace `payment-engine`](./docs/trace-payment-engine.md).
-
-## Project Policies
-
-- [Contributing](./CONTRIBUTING.md)
-- [Security](./SECURITY.md)
-- [Release process](./RELEASE.md)
+- [Scope and platform requirements](./docs/alpha-scope.md)
+- [Host CLI reference](./docs/cli.md) and [runnable examples](./examples/README.md)
+- [External Rust project walkthrough](./docs/trace-payment-engine.md)
+- [Customer workflow checks](./docs/customer-ux-e2e.md)
+- [Contributing](./CONTRIBUTING.md) · [Security](./SECURITY.md) · [Release process](./RELEASE.md)

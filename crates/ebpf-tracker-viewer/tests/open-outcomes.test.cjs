@@ -1,4 +1,6 @@
 const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const {
@@ -82,6 +84,25 @@ function browser() {
   vm.runInContext(script, context);
   return { element, show(snapshot) { callbacks.get("snapshot")({ data: JSON.stringify(snapshot) }); } };
 }
+
+test("the bundled walkthrough leads to the failure and clears its link when rewound", () => {
+  const state = createState();
+  state.mode = "replay";
+  const file = path.join(__dirname, "../demo-library/axum-missing-file.jsonl");
+  for (const line of readFileSync(file, "utf8").trim().split(/\r?\n/)) {
+    record(state, JSON.parse(line));
+  }
+  const ui = browser();
+  ui.show(buildSnapshot(state));
+  assert.equal(ui.element("source-label").textContent, "Saved trace replay");
+  assert.equal(ui.element("story-signal").textContent, "1 failed file open");
+  assert.equal(ui.element("story-failure-link").hidden, false);
+  assert.match(ui.element("open-failures").innerHTML, /fixture-missing-input\.txt/);
+  assert.match(ui.element("recent-events").innerHTML, /file-open-control\.txt — opened/);
+  clearTraceState(state);
+  ui.show(buildSnapshot(state));
+  assert.equal(ui.element("story-failure-link").hidden, true);
+});
 
 test("replay UI shows full path, process, error, legacy unknown count and escaped untrusted text", () => {
   const state = createState();

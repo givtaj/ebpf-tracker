@@ -29,6 +29,7 @@ Examples:
   bash scripts/dashboard-smoke.sh --check
 
 Available demos:
+  axum-missing-file
   session-io-demo
   postcard-generator-rust
   postcard-generator-node
@@ -37,6 +38,7 @@ EOF
 
 list_demos() {
   printf '%s\n' \
+    "axum-missing-file" \
     "session-io-demo" \
     "postcard-generator-rust" \
     "postcard-generator-node"

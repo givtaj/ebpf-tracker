@@ -41,8 +41,8 @@ not the machine running your editor. Emulated cross-architecture live tracing
 is outside this release's validation. Each package must pass its own native
 installed-package gate; a successful cross-build alone is insufficient.
 
-After the assets are available on the
-[GitHub release](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.4),
+To download the published
+[alpha.4 package](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.4),
 run this from your application's Docker build context. Set `runtime_arch` to
 `arm64` for a native ARM64 image/engine, or leave `amd64` for native x86_64:
 

@@ -3,9 +3,15 @@ use std::path::{Path, PathBuf};
 
 use crate::dashboard::run_viewer_command;
 
+#[derive(Debug, PartialEq, Eq)]
+enum ReplaySource {
+    File(PathBuf),
+    Example,
+}
+
 #[derive(Debug)]
 pub(crate) struct ReplayArgs {
-    file: PathBuf,
+    source: ReplaySource,
     viewer_options: Vec<String>,
 }
 
@@ -16,17 +22,18 @@ pub(crate) enum ReplayParseOutcome {
 }
 
 pub(crate) fn print_replay_usage() {
-    eprintln!("Usage: ebpf-tracker replay <path> [--port <port>] [--speed <x>] [--interval-ms <ms>] [--focus-comm <comm>]");
+    eprintln!("Usage: ebpf-tracker replay (<path> | --example) [--port <port>] [--speed <x>] [--interval-ms <ms>] [--focus-comm <comm>]");
     eprintln!("Open a saved JSONL or trace log in the local browser viewer.");
     eprintln!("Requires Node.js on the host. Does not start Docker or rerun the recorded command.");
     eprintln!("The viewer binds to 127.0.0.1 and opens the browser automatically. Press Ctrl-C to close it.");
+    eprintln!("Try ebpf-tracker replay --example to inspect a synthetic Axum missing-file trace.");
     eprintln!("Example: ebpf-tracker replay trace.jsonl --focus-comm session-io-demo");
     eprintln!("Example: ebpf-tracker replay --port 43118 --speed 2 logs/run.log");
     eprintln!("Use -- before a filename beginning with '-'.");
 }
 
 pub(crate) fn parse_replay_args(args: &[String]) -> Result<ReplayParseOutcome, String> {
-    let mut file = None;
+    let mut source = None;
     let mut viewer_options = Vec::new();
     let mut index = 0;
 
@@ -34,12 +41,18 @@ pub(crate) fn parse_replay_args(args: &[String]) -> Result<ReplayParseOutcome, S
         let arg = &args[index];
         match arg.as_str() {
             "-h" | "--help" => return Ok(ReplayParseOutcome::Help),
+            "--example" => {
+                if source.replace(ReplaySource::Example).is_some() {
+                    return Err("replay accepts one trace file or --example".to_string());
+                }
+                index += 1;
+            }
             "--" => {
                 let remaining = &args[index + 1..];
-                if file.is_some() || remaining.len() != 1 {
+                if source.is_some() || remaining.len() != 1 {
                     return Err("replay requires exactly one trace file".to_string());
                 }
-                file = Some(PathBuf::from(&remaining[0]));
+                source = Some(ReplaySource::File(PathBuf::from(&remaining[0])));
                 break;
             }
             "--port" | "--speed" | "--interval-ms" | "--focus-comm" => {
@@ -54,19 +67,20 @@ pub(crate) fn parse_replay_args(args: &[String]) -> Result<ReplayParseOutcome, S
                 return Err(format!("unsupported replay option: {arg}"));
             }
             _ => {
-                if file.replace(PathBuf::from(arg)).is_some() {
-                    return Err("replay accepts one trace file, not a command".to_string());
+                if source
+                    .replace(ReplaySource::File(PathBuf::from(arg)))
+                    .is_some()
+                {
+                    return Err("replay accepts one trace file or --example".to_string());
                 }
                 index += 1;
             }
         }
     }
 
-    let file = file.ok_or_else(|| {
-        "missing replay file; use ebpf-tracker replay <path> or replay --help".to_string()
-    })?;
+    let source = source.ok_or("replay requires a trace file or --example")?;
     Ok(ReplayParseOutcome::Run(ReplayArgs {
-        file,
+        source,
         viewer_options,
     }))
 }
@@ -104,7 +118,11 @@ fn readable_replay_path(path: &Path) -> Result<PathBuf, String> {
 pub(crate) fn run_replay(args: ReplayArgs) -> Result<i32, String> {
     // Validate before materializing assets or launching Node. Always provide
     // --replay so the viewer cannot fall back to its live tracing default.
-    let path = readable_replay_path(&args.file)?;
+    let file = match args.source {
+        ReplaySource::File(path) => path,
+        ReplaySource::Example => ebpf_tracker_viewer::example_replay_path()?,
+    };
+    let path = readable_replay_path(&file)?;
     let mut viewer_args = vec!["--replay".to_string(), path.display().to_string()];
     viewer_args.extend(args.viewer_options);
     let command = ebpf_tracker_viewer::build_node_command(&viewer_args)?;
@@ -113,7 +131,7 @@ pub(crate) fn run_replay(args: ReplayArgs) -> Result<i32, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_replay_args, readable_replay_path, ReplayParseOutcome};
+    use super::{parse_replay_args, readable_replay_path, ReplayParseOutcome, ReplaySource};
 
     fn args(parts: &[&str]) -> Vec<String> {
         parts.iter().map(|part| part.to_string()).collect()
@@ -145,11 +163,47 @@ mod tests {
         .expect("replay arguments should parse") else {
             panic!("expected replay arguments");
         };
-        assert_eq!(parsed.file.to_str(), Some("trace with spaces.jsonl"));
+        assert_eq!(
+            parsed.source,
+            ReplaySource::File("trace with spaces.jsonl".into())
+        );
         assert_eq!(
             parsed.viewer_options,
             args(&["--port", "43118", "--speed", "2", "--focus-comm", "node"])
         );
+    }
+
+    #[test]
+    fn example_is_an_exclusive_replay_source_and_accepts_viewer_options() {
+        let ReplayParseOutcome::Run(parsed) = parse_replay_args(&args(&[
+            "--speed",
+            "2",
+            "--example",
+            "--focus-comm",
+            "axum-worker",
+        ]))
+        .unwrap() else {
+            panic!("expected a runnable example")
+        };
+        assert_eq!(parsed.source, ReplaySource::Example);
+        assert_eq!(
+            parsed.viewer_options,
+            args(&["--speed", "2", "--focus-comm", "axum-worker"])
+        );
+        for input in [
+            args(&["--example", "capture.jsonl"]),
+            args(&["capture.jsonl", "--example"]),
+            args(&["--example", "--", "capture.jsonl"]),
+            args(&["--example", "--example"]),
+        ] {
+            assert!(parse_replay_args(&input).is_err());
+        }
+        let ReplayParseOutcome::Run(literal) =
+            parse_replay_args(&args(&["--", "--example"])).unwrap()
+        else {
+            panic!("expected a literal filename")
+        };
+        assert_eq!(literal.source, ReplaySource::File("--example".into()));
     }
 
     #[test]
@@ -180,7 +234,7 @@ mod tests {
         else {
             panic!("expected replay arguments");
         };
-        assert_eq!(parsed.file.to_str(), Some("--help"));
+        assert_eq!(parsed.source, ReplaySource::File("--help".into()));
     }
 
     #[test]
