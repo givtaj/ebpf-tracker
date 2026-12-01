@@ -90,7 +90,7 @@ open_events = [record for record in syscalls if record.get("kind") == "open_at"]
 for record in open_events:
     result, error = record.get("return_value"), record.get("errno")
     require(type(result) is int and type(error) is int,
-            "installed alpha.4 must report an integer result and errno for every completed open")
+            "installed agent must report an integer result and errno for every completed open")
     require(error == (0 if result >= 0 else -result),
             "file-open result and errno must agree")
 missing_file_events = [record for record in open_events if record.get("file") == missing_file_path]

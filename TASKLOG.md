@@ -12,6 +12,10 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ## Active
 
+### Alpha.5 release
+
+- 2026-12-01 | Task: Publish the onboarding changes as alpha.5 and verify the downloaded CLI's bundled replay outside a checkout | Owner: Codex with release documentation and installed-binary verification reviewers | Status: release preparation | Output: tagged release, public archives and alpha validation record
+
 ### First-run experience
 
 - 2026-12-01 | Task: Review celld.dev and adapt its local first run, documentation and evidence links for ebpf-tracker | Owner: Codex with site, first-run and CLI reviewers | Status: completed. Workspace tests, viewer tests, browser navigation, installed embedded example and published alpha.4 sample-file replay passed. | Output: README, CLI help, offline missing-file example and viewer screenshot

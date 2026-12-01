@@ -1,5 +1,9 @@
 # In-container alpha validation
 
+## Alpha.5 release verification
+
+The [tag workflow](https://github.com/givtaj/ebpf-tracker/actions/workflows/release.yml?query=branch%3Av0.2.0-alpha.5) tests the two native runtime packages and runs `ebpf-tracker replay --example` from the assembled Linux archive with a fresh cache. The expected result is one successful control open and one `ENOENT` from `axum-worker`. The [release verification record on main](https://github.com/givtaj/ebpf-tracker/blob/main/docs/alpha-validation.md) tracks the subsequent public downloads.
+
 ## Published alpha.4 — 2026-11-28
 
 **PASS:** [v0.2.0-alpha.4](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.4)

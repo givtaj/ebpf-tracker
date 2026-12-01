@@ -1,6 +1,6 @@
 # Axum In-Container Alpha
 
-Release line: `0.2.0-alpha.4`. See [alpha validation](./alpha-validation.md)
+Release line: `0.2.0-alpha.5`. See [alpha validation](./alpha-validation.md)
 for publication status and exact-artifact evidence. The selected workflow installs a
 native tracing agent inside an existing Bookworm application image and starts
 the Axum API through that agent. Roots supplied the reference Docker layout;
@@ -32,12 +32,12 @@ to an already-running API or stop collection independently of the server.
   managed by the launcher. The image's default Docker user remains root for
   the collector; healthcheck and exec identity must be handled explicitly.
 - Four fixed process-tree syscall kinds: `execve`, `openat`, `write`, and `connect`.
-  In alpha.4, the in-container agent pairs `openat` entry and exit by Linux
+  Since alpha.4, the in-container agent pairs `openat` entry and exit by Linux
   thread ID and records the return value and errno. The other three event
   kinds, generic command tracing and older captures retain entry-only semantics.
 - Application stdout/stderr separate from a newly created JSONL output file.
 - Bookworm runtime packages for native amd64 and arm64 Linux Docker hosts.
-  The alpha.4 workflow requires separate native installed-package and live
+  The release workflow requires separate native installed-package and live
   acceptance gates for both architectures before publication. Emulated live
   tracing is outside the validated boundary.
 
@@ -50,7 +50,9 @@ API capabilities are not a security sandbox. See [SECURITY.md](../SECURITY.md).
 Follow the [Dockerfile, Compose, and CI installation guide](./in-container.md).
 The repository supplies a standalone synthetic Axum/PostgreSQL example and a
 smoke test that installs the actual runtime package. The existing host CLI
-provides replay. Its prebuilt archives target Linux x86_64 and Intel macOS;
+provides replay. Alpha.5 embeds a synthetic Axum trace that you can open with
+`ebpf-tracker replay --example` and host Node.js, without a checkout or Docker.
+Its prebuilt archives target Linux x86_64 and Intel macOS;
 ARM64 runtime-package support does not add an ARM64 host CLI archive.
 `attach docker` remains a scaffold and is not used here.
 
@@ -62,7 +64,7 @@ ARM64 runtime-package support does not add an ARM64 host CLI archive.
 - Verify the app's non-root identity, cleared capabilities, and no_new_privs.
 - Capture app-specific file/write/connection activity and all four event kinds;
   exclude concurrent activity from an unrelated process/container.
-- For alpha.4, require the synthetic missing-file HTTP failure and a matching
+- Require the synthetic missing-file HTTP failure and a matching
   completed file-open record with `return_value: -2` and `errno: 2`, plus a
   successful file-open control. Replay must expose the path, process and error
   while keeping legacy unknown outcomes distinct from success.
@@ -78,11 +80,11 @@ Current publication status and exact-artifact evidence are recorded in
 [alpha validation](./alpha-validation.md) and TASKLOG.md. The earlier
 [source-built ARM64 Roots pilot](./roots-pilot-2026-11-25.md) established health,
 scoped process activity, shutdown and replay for that local setup. It does not
-replace alpha.4's tagged-package gates or establish HTTP request attribution.
+replace the tagged-package gates or establish HTTP request attribution.
 
 ## Evidence Limits
 
-Alpha.4 in-container `open_at` events record completed opens, including a
+From alpha.4 onward, in-container `open_at` events record completed opens, including a
 signed return value and numeric errno (zero on success). They do not establish
 that file contents were read, or which HTTP request caused the operation.
 Older captures and other collectors omit these fields: their outcomes are

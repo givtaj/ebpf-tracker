@@ -76,6 +76,7 @@ run_capture() {
 
 cd "${tmp_root}/work"
 [[ "$("${tracker}" --version)" == "ebpf-tracker ${expected_version}" ]] || fail 'installed binary version mismatch'
+bash "${script_dir}/replay-smoke.sh" --tracker "${tracker}" --example --require-embedded
 "${tracker}" demo --list > "${tmp_root}/demos.txt"
 grep -Fxq session-io-demo "${tmp_root}/demos.txt" || fail 'installed demo discovery failed'
 [[ -f "${EBPF_TRACKER_CACHE_DIR}/demo-workspace-v${expected_version}/examples/session-io-demo/Cargo.toml" ]] || fail 'demo did not materialize embedded assets'

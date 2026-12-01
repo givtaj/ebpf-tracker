@@ -1,8 +1,8 @@
 # Trace an API inside its Docker container
 
-This guide targets **alpha.4**, including completed file-open results and a
+This guide targets **alpha.5**, including completed file-open results and a
 [missing-file debugging walkthrough](../examples/axum-container/README.md).
-Use the matching alpha.4 runtime and replay CLI to inspect the file path,
+Use the matching alpha.5 runtime and replay CLI to inspect the file path,
 process and error. Older captures without outcome fields remain unknown.
 See [alpha validation](./alpha-validation.md) for publication status and evidence.
 
@@ -29,7 +29,7 @@ the same full capture assertions.
 
 ## Obtain the package
 
-The alpha.4 release gates a runtime `.deb` for each native Linux architecture:
+The alpha.5 release gates a runtime `.deb` for each native Linux architecture:
 
 | Application image and Docker host | Runtime package suffix |
 | --- | --- |
@@ -41,8 +41,8 @@ not the machine running your editor. Emulated cross-architecture live tracing
 is outside this release's validation. Each package must pass its own native
 installed-package gate; a successful cross-build alone is insufficient.
 
-To download the published
-[alpha.4 package](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.4),
+To download the
+[alpha.5 package](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.5),
 run this from your application's Docker build context. Set `runtime_arch` to
 `arm64` for a native ARM64 image/engine, or leave `amd64` for native x86_64:
 
@@ -56,8 +56,8 @@ run this from your application's Docker build context. Set `runtime_arch` to
   esac
   mkdir -p vendor
   cd vendor
-  release=https://github.com/givtaj/ebpf-tracker/releases/download/v0.2.0-alpha.4
-  package="ebpf-tracker-runtime_0.2.0-alpha.4_${runtime_arch}.deb"
+  release=https://github.com/givtaj/ebpf-tracker/releases/download/v0.2.0-alpha.5
+  package="ebpf-tracker-runtime_0.2.0-alpha.5_${runtime_arch}.deb"
   curl --fail --location --output "$package" "$release/$package"
   curl --fail --location --output SHA256SUMS "$release/SHA256SUMS"
   checksum="$(awk -v name="$package" '$2 == name { print }' SHA256SUMS)"
@@ -85,10 +85,10 @@ bash scripts/build-runtime-deb.sh --platform linux/amd64 --output-dir dist/runti
 ```
 
 Local builds use Debian-style names such as
-`ebpf-tracker-runtime_0.2.0~alpha.4_arm64.deb`. Release downloads use
-`ebpf-tracker-runtime_0.2.0-alpha.4_arm64.deb` because GitHub rewrites `~` in
+`ebpf-tracker-runtime_0.2.0~alpha.5_arm64.deb`. Release downloads use
+`ebpf-tracker-runtime_0.2.0-alpha.5_arm64.deb` because GitHub rewrites `~` in
 asset names. The same rule applies to amd64. Both forms contain Debian package
-version `0.2.0~alpha.4`; the agent prints `0.2.0-alpha.4`. Copy a verified
+version `0.2.0~alpha.5`; the agent prints `0.2.0-alpha.5`. Copy a verified
 source build into the application context as `vendor/ebpf-tracker-runtime.deb`.
 
 Pin and checksum the package in CI. The launcher is different from the host
@@ -228,7 +228,7 @@ For a locally built package instead:
 
 ```bash
 bash scripts/in-container-smoke.sh \
-  --package dist/runtime/ebpf-tracker-runtime_0.2.0~alpha.4_amd64.deb
+  --package dist/runtime/ebpf-tracker-runtime_0.2.0~alpha.5_amd64.deb
 ```
 
 Use the `_arm64.deb` package for a native arm64 Docker engine. The fixture does
@@ -254,8 +254,8 @@ runtime package does not supply an ARM64 host CLI; use the source installation
 above when that is the viewer host's architecture.
 
 The four event kinds report process execution, file opens, writes, and connection
-attempts for the launched process tree. Alpha.4 in-container file-open records
-add return values and errno; alpha.3 and generic command captures leave these
+attempts for the launched process tree. Since alpha.4, in-container file-open records
+include return values and errno; alpha.3 and generic command captures leave these
 outcomes unknown. A successful open does not prove a successful read or write.
 The probes do not capture HTTP bodies,
 database contents, SQL statements, read/write completion, destination

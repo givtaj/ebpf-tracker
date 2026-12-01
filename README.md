@@ -3,17 +3,21 @@
 Find out which file a containerized Rust API tried to open and what Linux returned.
 The Axum-on-Docker alpha records selected system calls from one API process tree
 during a development or CI session. Save the trace as JSON Lines and inspect it
-locally after the container stops. [Download alpha.4](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.4)
+locally after the container stops. [Download alpha.5](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.5)
 
 ## Try a missing-file investigation
 
-From the root of this checkout, run the viewer with Node.js. This reads a
-synthetic example locally and requires no Docker, Rust build, or tracing privileges.
+With the alpha.5 host CLI on your PATH and Node.js installed, run this from
+any directory. The binary includes the viewer and a synthetic trace, so you
+can explore the example offline without a checkout, Docker or tracing privileges.
+[Install the host CLI](https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.5/docs/cli.md#install)
 
 ```sh
-node crates/ebpf-tracker-viewer/assets/live-trace-matrix.js \
-  --replay crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl
+ebpf-tracker replay --example
 ```
+
+If you just extracted the archive, use `./ebpf-tracker replay --example`
+inside the extracted directory.
 
 Open the loopback URL printed in your terminal and select **Inspect failed
 file opens**. Find `axum-worker` and `/data/fixture-missing-input.txt`. Linux returned
@@ -23,16 +27,18 @@ terminal to close the viewer. [Inspect the two open records](./crates/ebpf-track
 
 ![Failed File Opens shows one successful open and one failure. The axum-worker failure row gives the missing path, ENOENT and return value -2.](./docs/images/failed-file-opens.png)
 
-If you installed the CLI from this checkout, `ebpf-tracker replay --example`
-opens the same example from any directory. With the published alpha.4 CLI,
-pass the downloaded [sample file](./crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl)
-to `ebpf-tracker replay axum-missing-file.jsonl`. Both commands use Node.js on the host.
+To preview the same example directly from a source checkout with Node.js:
+
+```sh
+node crates/ebpf-tracker-viewer/assets/live-trace-matrix.js \
+  --replay crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl
+```
 
 ## Choose a workflow
 
 | What do you want to do? | What you need | Start here |
 | --- | --- | --- |
-| Inspect a saved capture | Host CLI and Node.js. Alpha.4 has CLI archives for Linux x86_64 and Intel macOS. On Apple Silicon you can use the Node.js command above or build the CLI from source. | [Replay controls](./docs/cli.md#dashboard-demo-and-replay) |
+| Inspect a saved capture | Host CLI and Node.js. Alpha.5 has CLI archives for Linux x86_64 and Intel macOS. On Apple Silicon you can use the Node.js command above or build the CLI from source. | [Replay controls](./docs/cli.md#dashboard-demo-and-replay) |
 | Reproduce the failed open with a real collector | An isolated, trusted Docker host with Linux kernel tracing, privileged containers and host PID access. The fixture runs its own Axum API and PostgreSQL. | [Run the Axum example](./examples/axum-container/README.md) |
 | Trace your own Axum API | Debian 12 Bookworm app image, existing non-root app user and the same isolated Docker setup. Choose the runtime package for native Linux amd64 or arm64. | [Install the agent and collect a trace](./docs/in-container.md) |
 | Trace a trusted Rust or Node command | The host CLI wraps the command in its own privileged Docker runtime and mounts the project read-write. | [Command tracing and configuration](./docs/cli.md#run-mode) |
@@ -41,13 +47,13 @@ to `ebpf-tracker replay axum-missing-file.jsonl`. Both commands use Node.js on t
 
 The in-container agent starts the API as its existing non-root user and records
 `execve`, `openat`, `write` and `connect` activity until the API exits. Stopping
-the traced container stops the API and flushes the capture. In alpha.4 a
+the traced container stops the API and flushes the capture. From alpha.4 onward, a
 completed open includes the kernel return value and errno. Earlier captures
 and command-mode open attempts have **unknown** outcomes. A successful open
 establishes that a file descriptor was obtained. Request identity, file contents,
 remote addresses and HTTP latency are outside the capture. [Event format](./crates/ebpf-tracker-events/README.md)
 
-The tagged amd64 and arm64 release tests each recorded four missing-file
+The tagged alpha.4 amd64 and arm64 release tests each recorded four missing-file
 failures and five successful control opens during the synthetic Axum test.
 A separate ARM64 Roots pilot exercised a health request and shutdown.
 [Release test results](./docs/alpha-validation.md) · [Roots pilot](./docs/roots-pilot-2026-11-28.md)

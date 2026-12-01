@@ -3,7 +3,7 @@
 `ebpf-tracker` is an experimental alpha for trusted Rust and Node.js development
 workflows. The most mature behavior is local command-session tracing and
 replay. It is not a production agent, security sandbox, or full profiler.
-The `0.2.0-alpha.4` release targets the [Axum-on-Docker workflow](./alpha-scope.md).
+The `0.2.0-alpha.5` release targets the [Axum-on-Docker workflow](./alpha-scope.md).
 Use the matching runtime and replay CLI for file-open results and
 [missing-file debugging](../examples/axum-container/README.md). Older captures
 without outcomes remain unknown.
@@ -13,7 +13,7 @@ the host CLI documented here; it does not invoke Docker. The commands below
 describe the original managed-command tracing and replay workflows.
 Other commands remain experimental and outside the alpha feature-development scope.
 
-The alpha.4 runtime-package targets are native Linux amd64 and arm64.
+The alpha.5 runtime-package targets are native Linux amd64 and arm64.
 Prebuilt **host CLI** archives target Linux x86_64 and Intel macOS; the ARM64
 runtime `.deb` is not an ARM64 host CLI. Build the host CLI from source on
 other host architectures. See [alpha validation](./alpha-validation.md) for
@@ -62,7 +62,22 @@ and does not start the privileged tracing runtime.
 
 ## Install
 
-Install from a reviewed local checkout:
+For a prebuilt host CLI, download the archive for your platform and
+`SHA256SUMS` from the [alpha.5 release](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.5).
+
+| Host | Archive |
+| --- | --- |
+| Linux x86_64 | `ebpf-tracker-v0.2.0-alpha.5-x86_64-unknown-linux-gnu.tar.gz` |
+| Intel macOS | `ebpf-tracker-v0.2.0-alpha.5-x86_64-apple-darwin.tar.gz` |
+
+Compare the archive's SHA-256 digest with its entry in `SHA256SUMS` using
+`sha256sum <archive>` on Linux or `shasum -a 256 <archive>` on macOS. After
+the digest matches, extract with `tar -xzf <archive>`, enter the extracted
+directory, and run `./ebpf-tracker --version`. It should print
+`ebpf-tracker 0.2.0-alpha.5`. You can run `./ebpf-tracker replay --example`
+there or place the executable in a directory on your PATH.
+
+To build from a reviewed local checkout:
 
 ```bash
 cargo install --path . --locked
@@ -81,15 +96,15 @@ Runtime assets are materialized under `~/.cache/ebpf-tracker` by default. Set
 
 ## Open your first trace
 
-With Node.js on the host and the CLI built from this checkout, run:
+With Node.js on the host and the alpha.5 CLI on your PATH, run:
 
 ```bash
 ebpf-tracker replay --example
 ```
 
 In **Failed File Opens**, inspect the worker name, missing path and kernel
-error. This synthetic replay works offline from any directory. For the
-published alpha.4 CLI, supply a path to the JSONL file instead. The
+error. The binary embeds the sample and viewer. It opens the synthetic replay
+offline from any directory without a checkout or Docker. The
 [first-run walkthrough](../README.md#try-a-missing-file-investigation) includes
 the sample and a Node.js command you can use before installing the CLI.
 

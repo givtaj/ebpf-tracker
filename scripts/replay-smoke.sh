@@ -5,10 +5,11 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "${script_dir}/.." && pwd)"
 tracker="${repo_root}/target/debug/ebpf-tracker"
 trace_file=""
+example=0
 require_embedded=0
 
 usage() {
-    echo 'Usage: bash scripts/replay-smoke.sh [--tracker <binary>] [--trace <session-io-demo.jsonl>] [--require-embedded]'
+    echo 'Usage: bash scripts/replay-smoke.sh [--tracker <binary>] [--trace <capture.jsonl> | --example] [--require-embedded]'
     echo 'Verify root CLI replay from a temporary directory with Docker blocked.'
 }
 
@@ -19,18 +20,22 @@ while [[ $# -gt 0 ]]; do
       if [[ "$1" == --tracker ]]; then tracker="$2"; else trace_file="$2"; fi
       shift 2
       ;;
+    --example) example=1; shift ;;
     --require-embedded) require_embedded=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 1 ;;
   esac
 done
+[[ "${example}" == 0 || -z "${trace_file}" ]] || { usage >&2; exit 1; }
 
 command -v node >/dev/null || { echo 'replay-smoke: Node.js is required' >&2; exit 1; }
 [[ -x "${tracker}" ]] || { echo "replay-smoke: build the tracker first or supply --tracker: ${tracker}" >&2; exit 1; }
 
-node --test "${repo_root}/crates/ebpf-tracker-viewer/tests/open-outcomes.test.cjs"
+if [[ "${example}" == 0 ]]; then
+  node --test "${repo_root}/crates/ebpf-tracker-viewer/tests/open-outcomes.test.cjs"
+fi
 
-node - "${repo_root}" "${tracker}" "${trace_file}" "${require_embedded}" <<'NODE'
+node - "${repo_root}" "${tracker}" "${trace_file}" "${require_embedded}" "${example}" <<'NODE'
 const assert = require('assert/strict');
 const fs = require('fs');
 const http = require('http');
@@ -39,7 +44,8 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
-const [repoRoot, trackerArg, traceArg, requireEmbedded] = process.argv.slice(2);
+const [repoRoot, trackerArg, traceArg, requireEmbedded, exampleFlag] = process.argv.slice(2);
+const example = exampleFlag === '1';
 const tracker = path.resolve(trackerArg);
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'ebpf-tracker-replay-smoke-'));
 let child;
@@ -70,7 +76,9 @@ async function main() {
     fs.writeFileSync(path.join(bin, opener), '#!/bin/sh\nexit 0\n', {mode: 0o755});
   }
   const trace = path.join(temporary, 'trace with spaces.jsonl');
-  fs.copyFileSync(traceArg ? path.resolve(traceArg) : path.join(repoRoot, 'crates/ebpf-tracker-viewer/demo-library/session-io-demo.jsonl'), trace);
+  if (!example) {
+    fs.copyFileSync(traceArg ? path.resolve(traceArg) : path.join(repoRoot, 'crates/ebpf-tracker-viewer/demo-library/session-io-demo.jsonl'), trace);
+  }
 
   const listener = net.createServer();
   await new Promise((resolve, reject) => {
@@ -80,8 +88,8 @@ async function main() {
   const port = listener.address().port;
   await new Promise(resolve => listener.close(resolve));
 
-  const replayArgs = ['replay', trace, '--port', String(port), '--interval-ms', '1'];
-  if (!traceArg) replayArgs.push('--focus-comm', 'session-io-demo');
+  const replayArgs = ['replay', example ? '--example' : trace, '--port', String(port), '--interval-ms', '1'];
+  if (!example && !traceArg) replayArgs.push('--focus-comm', 'session-io-demo');
   child = spawn(tracker, replayArgs, {
     cwd: temporary,
     detached: true,
@@ -112,7 +120,18 @@ async function main() {
   assert.equal(result.tracerEnded, true);
   assert.equal(result.progress.emitted, result.progress.total);
   assert.ok(result.progress.total > 0, 'replay must contain records');
-  if (traceArg) {
+  if (example) {
+    assert.deepEqual(result.openOutcomes, { failed: 1, succeeded: 1, unknown: 0 });
+    const [failure] = result.recentOpenFailures;
+    assert.equal(failure.file, '/data/fixture-missing-input.txt');
+    assert.equal(failure.comm, 'axum-worker');
+    assert.equal(failure.return_value, -2);
+    assert.equal(failure.errno, 2);
+    assert.match(failure.text, /ENOENT \(2\)/);
+    assert.ok(result.recentEvents.some(event => event.file === '/data/file-open-control.txt' &&
+      event.open_outcome.status === 'succeeded'));
+    assert.ok(result.library.some(entry => entry.id === 'bundled:axum-missing-file'));
+  } else if (traceArg) {
     for (const kind of ['open_at', 'connect', 'write']) {
       assert.ok(result.counters[kind] > 0, `saved capture replay must contain ${kind}`);
     }
@@ -154,6 +173,10 @@ async function main() {
     const viewerRoots = fs.readdirSync(cache).filter(name => name.startsWith('viewer-v'));
     assert.equal(viewerRoots.length, 1, 'installed replay must materialize exactly one embedded viewer');
     assert.ok(fs.statSync(path.join(cache, viewerRoots[0], 'live-trace-matrix.js')).isFile());
+    if (example) {
+      const sample = path.join(cache, viewerRoots[0], 'demo-library', 'axum-missing-file.jsonl');
+      assert.equal(result.command[1], fs.realpathSync(sample), 'replay must read its embedded example from the fresh cache');
+    }
     console.log('[replay-smoke] verified embedded viewer assets from the installed binary');
   }
   console.log('[replay-smoke] PASS: root CLI replay, external directory, saved records, no Docker');
