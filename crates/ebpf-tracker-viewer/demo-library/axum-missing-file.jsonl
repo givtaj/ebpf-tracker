@@ -1,0 +1,3 @@
+{"type":"session","timestamp_unix_ms":1774500000000,"demo_name":"axum-missing-file","product_name":"ebpf-tracker","product_tagline":"Synthetic Axum missing-file example"}
+{"type":"syscall","timestamp_unix_ms":1774500000100,"kind":"open_at","comm":"axum-worker","pid":42,"file":"/data/file-open-control.txt","return_value":3,"errno":0}
+{"type":"syscall","timestamp_unix_ms":1774500000200,"kind":"open_at","comm":"axum-worker","pid":42,"file":"/data/fixture-missing-input.txt","return_value":-2,"errno":2}

@@ -12,6 +12,10 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ## Active
 
+### First-run experience
+
+- 2026-12-01 | Task: Review celld.dev and adapt its local first run, documentation and evidence links for ebpf-tracker | Owner: Codex with site, first-run and CLI reviewers | Status: completed. Workspace tests, viewer tests, browser navigation, installed embedded example and published alpha.4 sample-file replay passed. | Output: README, CLI help, offline missing-file example and viewer screenshot
+
 ### Focused Alpha Release
 
 - 2026-11-28 | Task: Test the published alpha.4 package on the existing Roots development checkout without a copy; preserve edits, database and initial service state | Owner: Codex | Status: completed; health 200, 37 scoped syscalls/14 successful completed opens, clean shutdown and public-CLI replay PASS; all 2,285 recorded files/Git state and logical database contents preserved, stopped Roots state restored; external HTTPS adjustment documented and unrelated Docker activity untouched | Output: `docs/roots-pilot-2026-11-28.md`, local private evidence

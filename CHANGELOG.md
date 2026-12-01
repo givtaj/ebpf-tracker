@@ -4,6 +4,10 @@ This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
 
+### Added
+
+- Add `ebpf-tracker replay --example` to investigate a synthetic Axum missing-file trace offline. Replay shows the failure count and links to the path, worker and kernel error. The README includes a Node.js walkthrough, a viewer screenshot and a workflow guide for replay and live capture.
+
 ### Verification
 
 - Verify the published alpha.4 ARM64 package on the existing Roots development setup: read-only health, completed-open capture, shutdown and public-CLI replay PASS; recorded files/Git edits and logical database contents preserved, initial Roots service state restored. Record the external HTTPS mirror adjustment and concurrent unrelated Docker activity in the [pilot receipt](docs/roots-pilot-2026-11-28.md).

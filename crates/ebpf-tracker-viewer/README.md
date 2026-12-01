@@ -84,7 +84,7 @@ available, the launcher materializes embedded files in this order:
 3. `~/.cache/ebpf-tracker`
 4. the system temp directory
 
-The embedded demo library includes `session-io-demo`,
+The embedded demo library includes the synthetic [Axum missing-file investigation](../../README.md#try-a-missing-file-investigation), `session-io-demo`,
 `postcard-generator-rust`, and `postcard-generator-node`. Clone-local mode also
 discovers `.log` files under root `logs/` and `examples/*/logs/`.
 

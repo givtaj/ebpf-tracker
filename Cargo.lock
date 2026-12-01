@@ -171,6 +171,9 @@ dependencies = [
 [[package]]
 name = "ebpf-tracker-viewer"
 version = "0.2.0-alpha.4"
+dependencies = [
+ "tempfile",
+]
 
 [[package]]
 name = "either"

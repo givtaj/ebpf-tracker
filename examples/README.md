@@ -2,6 +2,12 @@
 
 This directory contains runnable demo projects for `ebpf-tracker`.
 
+To explore a failed open before recording a trace, try the
+[offline missing-file example](../README.md#try-a-missing-file-investigation).
+To collect the evidence yourself, follow the
+[Axum Docker walkthrough](./axum-container/README.md). The Cargo demos below
+use a separate command-tracing runtime.
+
 These examples are for people working from a local clone of
 `ebpf-tracker`. They are not installed by `cargo install`.
 

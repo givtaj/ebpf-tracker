@@ -12,6 +12,13 @@ const REPO_FALLBACK_TARGET = ["./target/debug/ebpf-tracker", "demo", "session-io
 const MAX_PORT_RETRIES = 16;
 const BUNDLED_REPLAYS = [
   {
+    id: "bundled:axum-missing-file",
+    fileName: "axum-missing-file.jsonl",
+    title: "Axum Missing File",
+    detail: "Synthetic example · one failed file open and one successful control",
+    demoName: "axum-missing-file"
+  },
+  {
     id: "bundled:session-io-demo",
     fileName: "session-io-demo.jsonl",
     title: "Session IO Demo",
@@ -422,7 +429,8 @@ function discoverRecordedReplayEntries() {
 
 function bundledReplayRoots() {
   const roots = new Set();
-  roots.add(path.resolve(__dirname, "..", "demo-library"));
+  roots.add(path.resolve(__dirname, "demo-library")); // Installed viewer cache
+  roots.add(path.resolve(__dirname, "..", "demo-library")); // Source checkout
 
   for (const repoRoot of repoRootCandidates()) {
     roots.add(path.join(repoRoot, "crates", "ebpf-tracker-viewer", "demo-library"));
@@ -1442,7 +1450,7 @@ function renderHtml() {
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Live eBPF Matrix</title>
+    <title>ebpf-tracker trace viewer</title>
     <style>
       :root {
         --bg: #05080f;
@@ -1595,6 +1603,10 @@ function renderHtml() {
         margin: 6px 0 0;
         color: var(--muted);
         font-size: 0.94rem;
+      }
+
+      .story-card a {
+        color: var(--blue);
       }
 
       h1 {
@@ -2242,7 +2254,7 @@ function renderHtml() {
     <main>
       <section class="hero">
         <div class="panel hero-copy">
-          <p class="eyebrow">Live eBPF stream</p>
+          <p class="eyebrow" id="source-label">eBPF trace viewer</p>
           <h1>Session control room.</h1>
           <p class="lede">
             Keep the traced workload, its inputs, and its output artifacts on screen. Wrapper and
@@ -2271,6 +2283,7 @@ function renderHtml() {
               <small>signal</small>
               <strong id="story-signal">No app-level signal yet</strong>
               <p id="story-signal-detail">Interesting files, connects, and writes land here first.</p>
+              <a id="story-failure-link" href="#failed-file-opens" hidden>Inspect failed file opens</a>
             </div>
             <div class="story-card">
               <small>outcome</small>
@@ -2309,7 +2322,7 @@ function renderHtml() {
             <div class="diagram-shell" id="trace-waterfall"></div>
           </section>
           <section class="panel section">
-            <h2>Failed File Opens</h2>
+            <h2 id="failed-file-opens" tabindex="-1">Failed File Opens</h2>
             <p id="open-outcome-summary" aria-live="polite">No file opens observed.</p>
             <p>Latest 32 failures across captured processes at this replay position. A failed open can be normal application behavior; these events are not attributed to an HTTP request.</p>
             <div class="list" id="open-failures"></div>
@@ -2405,6 +2418,7 @@ function renderHtml() {
       let reduceMotion = Boolean(reducedMotionQuery && reducedMotionQuery.matches);
 
       const els = {
+        sourceLabel: document.getElementById("source-label"),
         codeRain: document.getElementById("code-rain"),
         traceWaterfall: document.getElementById("trace-waterfall"),
         traceMap: document.getElementById("trace-map"),
@@ -2433,6 +2447,7 @@ function renderHtml() {
         storyWorkloadDetail: document.getElementById("story-workload-detail"),
         storySignal: document.getElementById("story-signal"),
         storySignalDetail: document.getElementById("story-signal-detail"),
+        storyFailureLink: document.getElementById("story-failure-link"),
         storyOutcome: document.getElementById("story-outcome"),
         storyOutcomeDetail: document.getElementById("story-outcome-detail"),
         libraryList: document.getElementById("library-list"),
@@ -2497,7 +2512,7 @@ function renderHtml() {
           els.commandBox.textContent = payload.command.join(" ");
         }
         if (payload.mode) {
-          els.modeBox.textContent = payload.mode;
+          showSourceMode(payload.mode);
         }
         if (payload.progress) {
           els.progressBox.textContent = payload.progress.emitted + " / " + payload.progress.total;
@@ -2561,7 +2576,7 @@ function renderHtml() {
         }
         renderIntelligence(snapshot.intelligence || null);
         if (snapshot.mode) {
-          els.modeBox.textContent = snapshot.mode;
+          showSourceMode(snapshot.mode);
         }
         els.focusBox.textContent = primary;
         if (snapshot.progress) {
@@ -2849,6 +2864,11 @@ function renderHtml() {
         return ranked.length ? ranked : (writes || []).slice(0, 8);
       }
 
+      function showSourceMode(mode) {
+        els.modeBox.textContent = mode;
+        els.sourceLabel.textContent = mode === "replay" ? "Saved trace replay" : "Live eBPF stream";
+      }
+
       function applyHeroStory(snapshot) {
         const primary = snapshot.primaryProcess || "app";
         const workloadLabel = snapshot.branding?.demo_name || primary;
@@ -2863,7 +2883,12 @@ function renderHtml() {
           ? "Focused on the traced app, not the wrapper stack."
           : "Focused on " + primary + " inside the " + workloadLabel + " demo.";
 
-        if (topInput) {
+        const failures = snapshot.openOutcomes?.failed || 0;
+        els.storyFailureLink.hidden = failures === 0;
+        if (failures > 0) {
+          els.storySignal.textContent = formatNumber(failures) + (failures === 1 ? " failed file open" : " failed file opens");
+          els.storySignalDetail.textContent = "Failed open attempts across captured processes.";
+        } else if (topInput) {
           els.storySignal.textContent = mapPathLabel(topInput.file);
           els.storySignalDetail.textContent = classifySessionFile(topInput.file) === "template"
             ? "Template and input open attempts are being surfaced ahead of runtime plumbing."
@@ -2871,6 +2896,10 @@ function renderHtml() {
         } else if ((snapshot.counters.connect || 0) > 0) {
           els.storySignal.textContent = formatNumber(snapshot.counters.connect) + " connect";
           els.storySignalDetail.textContent = "Network activity is present without drowning in container chatter.";
+        } else if (snapshot.counters.open_at > 0) {
+          const attempts = snapshot.counters.open_at;
+          els.storySignal.textContent = formatNumber(attempts) + (attempts === 1 ? " file open attempt" : " file open attempts");
+          els.storySignalDetail.textContent = "File open attempts across captured processes.";
         } else {
           els.storySignal.textContent = "App signal warming up";
           els.storySignalDetail.textContent = "Interesting files, connects, and writes land here first.";

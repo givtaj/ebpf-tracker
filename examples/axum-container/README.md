@@ -1,5 +1,9 @@
 # Debug a missing file in an Axum Docker API
 
+To see how a missing file appears in replay before running Docker, open the
+[two-event synthetic example](../../README.md#try-a-missing-file-investigation).
+The walkthrough below collects a new trace from the running API.
+
 The alpha.4 example deliberately returns HTTP 500 from
 `GET /missing-file` after trying to read `/data/fixture-missing-input.txt`.
 Its saved trace shows the API process, the file path, and the completed

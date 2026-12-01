@@ -79,9 +79,23 @@ available from crates.io. Pin a Git tag or commit when repeatability matters.
 Runtime assets are materialized under `~/.cache/ebpf-tracker` by default. Set
 `EBPF_TRACKER_CACHE_DIR=/your/path` to use a different cache root.
 
-## Golden Workflow
+## Open your first trace
 
-Use the bundled demo first, including from an installed binary:
+With Node.js on the host and the CLI built from this checkout, run:
+
+```bash
+ebpf-tracker replay --example
+```
+
+In **Failed File Opens**, inspect the worker name, missing path and kernel
+error. This synthetic replay works offline from any directory. For the
+published alpha.4 CLI, supply a path to the JSONL file instead. The
+[first-run walkthrough](../README.md#try-a-missing-file-investigation) includes
+the sample and a Node.js command you can use before installing the CLI.
+
+## Record a command session
+
+On a trusted tracing host, record the bundled demo and open its capture:
 
 ```bash
 ebpf-tracker demo --emit jsonl session-io-demo > trace.jsonl
@@ -262,7 +276,11 @@ visibility. See [`ebpf-tracker.toml.example`](../ebpf-tracker.toml.example).
 
 ## Dashboard, Demo, And Replay
 
-Trace a trusted project and open the loopback-bound dashboard:
+To open a saved trace, run `ebpf-tracker replay trace.jsonl`. Use the printed
+loopback URL if the browser does not open automatically. The replay deck lets
+you pause, step and restart. Press Ctrl-C in the terminal to stop the viewer.
+
+To trace a trusted project and open the loopback-bound dashboard:
 
 ```bash
 ebpf-tracker --dashboard cargo run

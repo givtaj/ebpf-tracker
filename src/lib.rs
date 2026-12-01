@@ -413,7 +413,9 @@ fn print_usage() {
         "ebpf-tracker {} — trace a trusted development command, then replay its activity",
         env!("CARGO_PKG_VERSION")
     );
-    eprintln!("Alpha workflow:");
+    eprintln!("Try the offline missing-file example (requires Node.js):");
+    eprintln!("  ebpf-tracker replay --example");
+    eprintln!("Record and replay a command:");
     eprintln!("  ebpf-tracker demo --emit jsonl session-io-demo > trace.jsonl");
     eprintln!(
         "  ebpf-tracker --config ebpf-tracker.toml --emit jsonl <command> [args...] > trace.jsonl"
@@ -431,7 +433,7 @@ fn print_usage() {
     eprintln!(
         "Usage: ebpf-tracker [--config <path>] [--log-enable] [--emit <raw|jsonl>] [--runtime <auto|rust|node>] [--dashboard] [--dashboard-port <port>] <command> [args...]"
     );
-    eprintln!("Usage: ebpf-tracker replay <path> [--port <port>] [--speed <x>] [--interval-ms <ms>] [--focus-comm <comm>]");
+    eprintln!("Usage: ebpf-tracker replay (<path> | --example) [--port <port>] [--speed <x>] [--interval-ms <ms>] [--focus-comm <comm>]");
     eprintln!("Usage: ebpf-tracker demo [--list] [--log-enable] [--emit <raw|jsonl>] [--dashboard] [--dashboard-port <port>] [example-name]");
     eprintln!("Usage: ebpf-tracker see [--port <port>] [example-name]");
     eprintln!("Defaults: raw output, bpftrace transport, auto runtime, dashboard port {DEFAULT_DASHBOARD_PORT}.");

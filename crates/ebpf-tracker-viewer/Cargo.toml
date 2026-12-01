@@ -8,6 +8,9 @@ repository.workspace = true
 homepage.workspace = true
 publish = false
 
+[dependencies]
+tempfile = "3"
+
 [lib]
 name = "ebpf_tracker_viewer"
 path = "src/lib.rs"
