@@ -320,11 +320,14 @@ for 32,768 live tasks. bpftrace's own defaults are 64 pages per CPU and 4,096
 tasks. Bookworm's bpftrace 0.17 has one buffer per CPU, so the 16 MiB are
 divided between the online CPUs. bpftrace 0.19 and later use one shared
 buffer on Linux 5.8 and later. The buffer and the three task tables took about
-24 MiB of kernel memory in testing. A burst that outruns the buffer is still
-lost, and counted. In a test with bpftrace 0.20 and its shared buffer, one
-process made 300,000 one-byte writes in a row and none was lost. The same
-burst through a 32 KiB buffer lost more than nine events in ten, and the
-closing totals said so.
+24 MiB of kernel memory in testing.
+
+A burst that outruns the buffer is still lost, and counted. The acceptance
+test for this lets one process make 300,000 one-byte writes in a row. With
+bpftrace 0.20 and its shared buffer, none was lost. On Bookworm's bpftrace
+0.17 with four CPUs, which leaves each CPU 4 MiB, runs on amd64 and arm64
+lost anywhere from none to nearly half of those writes. Each time, the
+closing totals accounted for every write that was missing.
 
 To choose the sizes yourself, set `BPFTRACE_PERF_RB_PAGES` (pages per buffer,
 a power of two) or the task limit in the container's environment. The limit
