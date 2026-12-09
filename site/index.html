@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#18182f">
+  <meta name="description" content="Explore two file opens from the public synthetic Axum fixture. Inspect the worker, file path, and Linux return value in your browser.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>ebpf-tracker · Inside a file open</title>
+  <link rel="icon" href="data:image/png;base64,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" type="image/png">
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./explorer.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead">
+    <div class="wrap mast-row">
+      <a class="brand" href="#main" aria-label="ebpf-tracker home"><span class="branch-mark" aria-hidden="true"><i></i><b></b></span>ebpf-tracker</a>
+      <nav aria-label="Main navigation"><a href="#explorer">Explorer</a><a href="#guide">Capture guide</a><a class="github" href="https://github.com/givtaj/ebpf-tracker">GitHub</a></nav>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow hero-label">Linux file observability</p>
+          <h1 id="hero-title">Inside a<br><em>file open.</em></h1>
+          <p class="hero-intro">Which process tried to open which file, and what did Linux return?</p>
+          <div class="hero-actions"><a class="button" href="#explorer"><span class="play" aria-hidden="true"></span>Explore the sample</a><a class="release-link" href="https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.5">View release <span>α.5</span></a></div>
+        </div>
+        <figure class="plate">
+          <div class="plate-head"><span>Axum fixture</span><code>openat</code></div>
+          <img class="folder-art" src="./trace-plate.png" alt="" width="1100" height="680">
+          <figcaption><code>axum-worker <span>/</span> PID 42</code><span class="legend"><i></i>2 file opens</span></figcaption>
+        </figure>
+      </div>
+    </section>
+    <section class="explorer-section" id="explorer" aria-labelledby="explorer-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div><h2 id="explorer-title">File-open explorer</h2><p>Two records from the published synthetic Axum fixture, reconstructed in your browser. Live capture requires a supported Linux host.</p></div>
+          <a class="source" href="https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.5/crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl">View source fixture</a>
+        </div>
+        <div class="instrument" id="instrument" hidden>
+          <div class="instrument-bar"><span class="file-label"><span class="sheet-icon" aria-hidden="true"></span>axum-missing-file.jsonl</span><span class="fixture-type">Synthetic fixture</span></div>
+          <div class="instrument-body">
+            <section class="event-side" aria-labelledby="list-title">
+              <h3 id="list-title">File-open events</h3>
+              <fieldset class="filters"><legend class="sr">Filter file-open events</legend>
+                <label><input type="radio" name="outcome" value="all" checked><span>All</span></label>
+                <label><input type="radio" name="outcome" value="missing"><span>Missing</span></label>
+                <label><input type="radio" name="outcome" value="success"><span>Successful</span></label>
+              </fieldset>
+              <div id="events" class="events" role="group" aria-label="Choose an event"></div>
+              <p class="event-count" id="event-count"></p>
+            </section>
+            <section class="readout" id="readout" aria-labelledby="result-heading" data-outcome="missing">
+              <div class="result-top"><p class="eyebrow">Linux result</p><code id="time"></code></div>
+              <h3 id="result-heading"></h3><p class="interpretation" id="interpretation"></p>
+              <dl class="facts">
+                <div class="fact-path"><dt>File path</dt><dd id="file-path"></dd></div>
+                <div><dt>Process</dt><dd id="process"></dd></div><div><dt>PID</dt><dd id="pid"></dd></div>
+                <div><dt>Return value</dt><dd id="return-value"></dd></div><div><dt>errno</dt><dd id="errno"></dd></div>
+              </dl>
+              <details class="record"><summary>View JSON record</summary><pre><code id="raw-record"></code></pre></details>
+            </section>
+          </div>
+          <p class="sr" id="announcement" role="status" aria-atomic="true"></p>
+        </div>
+        <noscript><div class="fallback"><p>Both synthetic <code>openat</code> events came from <code>axum-worker</code>, PID 42.</p><p><code>/data/file-open-control.txt</code> returned descriptor 3, errno 0.</p><p><code>/data/fixture-missing-input.txt</code> returned −2, errno 2 (ENOENT).</p></div></noscript>
+      </div>
+    </section>
+    <section class="guide-section" id="guide" aria-labelledby="guide-title">
+      <div class="wrap">
+        <h2 id="guide-title">From sample to capture</h2>
+        <div class="guide-grid">
+          <article><div class="guide-caption"><span class="mini-icon terminal" aria-hidden="true">›_</span><h3>Replay offline</h3></div>
+            <p>The alpha.5 host CLI bundles this example and its viewer. With Node.js installed, run the command from the extracted archive.</p>
+            <pre class="command"><code>./ebpf-tracker replay --example</code></pre>
+            <a class="source" href="https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.5">Download alpha.5</a>
+          </article>
+          <article><div class="guide-caption"><span class="mini-icon capture" aria-hidden="true">◎</span><h3>Capture on Linux</h3></div>
+            <p>To record a trusted Axum API, use an isolated native amd64 or arm64 Linux Docker host with working eBPF/tracefs. The agent runs in a privileged, host-PID container with a Debian 12 Bookworm app image and an existing non-root app user.</p>
+            <a class="source" href="https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.5/docs/in-container.md">Read the capture guide</a>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer><div class="wrap footer-row"><a class="brand" href="#main"><span class="branch-mark" aria-hidden="true"><i></i><b></b></span>ebpf-tracker</a><a href="https://github.com/givtaj/ebpf-tracker">GitHub repository</a></div></footer>
+</body>
+</html>

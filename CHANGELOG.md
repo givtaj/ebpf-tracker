@@ -4,6 +4,20 @@ This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
 
+### Added
+
+- Add a [disposable Axum catalog](examples/axum-catalog/README.md) to record
+  two bounded sessions on native amd64 Linux, compare successful and missing
+  opens, and verify both saved recordings offline.
+- Include the static browser explorer and its two synthetic alpha.5 file opens
+  under [site](site/) for local preview.
+
+### Fixed
+
+- Check the capture's SHA-256 before reusing a replay viewer. Report rejected
+  lines in the terminal and viewer while preserving the readable records.
+  Attribute Session Map opens and counts to the observed PID and command name.
+
 ## v0.2.0-alpha.5 - 2026-12-01
 
 ### Added
