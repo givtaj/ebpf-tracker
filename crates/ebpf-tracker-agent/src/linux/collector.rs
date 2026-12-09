@@ -873,4 +873,229 @@ mod tests {
         assert_eq!(decoded(b"dangling \\"), None);
         assert_eq!(decoded(b"\\uzzzz\""), None);
     }
+
+    /// A small deterministic generator, so these tests need no dependency.
+    struct Random(u64);
+
+    impl Random {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, limit: usize) -> usize {
+            (self.next() % limit as u64) as usize
+        }
+
+        /// A name as a traced program may choose it: any bytes but NUL, and
+        /// often the ones that frame a message or a field.
+        fn name(&mut self, longest: usize) -> Vec<u8> {
+            const LOADED: [&[u8]; 26] = [
+                b"\"",
+                b"\\",
+                b"\n",
+                b"\r",
+                b"\t",
+                b" ",
+                b"=",
+                b"/",
+                b" comm=",
+                b" file=",
+                b"\\n",
+                b"\\u0041",
+                b"\\uffffffe9",
+                b"ffe9",
+                b"{\"type\": \"printf\", \"data\": \"",
+                b"\"}",
+                b"\x01",
+                b"\x1f",
+                b"\x7f",
+                b"\x80",
+                b"\xe9",
+                b"\xff",
+                b"\xc3\xa9",
+                b"pid=1",
+                b"errno=5",
+                b"return_value=0",
+            ];
+            let mut name = Vec::new();
+            for _ in 0..self.below(9) {
+                if self.below(3) == 0 {
+                    name.push(1 + self.below(255) as u8);
+                } else {
+                    name.extend_from_slice(LOADED[self.below(LOADED.len())]);
+                }
+            }
+            name.truncate(longest);
+            name
+        }
+    }
+
+    /// bpftrace's `json_escape`, as built where `char` is signed (x86_64) or
+    /// unsigned (arm64).
+    fn bpftrace_escape(text: &[u8], signed_char: bool) -> Vec<u8> {
+        let mut escaped = Vec::new();
+        for &byte in text {
+            match byte {
+                b'"' => escaped.extend_from_slice(b"\\\""),
+                b'\\' => escaped.extend_from_slice(b"\\\\"),
+                b'\n' => escaped.extend_from_slice(b"\\n"),
+                b'\r' => escaped.extend_from_slice(b"\\r"),
+                b'\t' => escaped.extend_from_slice(b"\\t"),
+                0..=0x1f => escaped.extend_from_slice(format!("\\u{byte:04x}").as_bytes()),
+                0x80.. if signed_char => {
+                    escaped.extend_from_slice(format!("\\u{:08x}", byte as i8 as i32).as_bytes())
+                }
+                _ => escaped.push(byte),
+            }
+        }
+        escaped
+    }
+
+    #[test]
+    fn random_names_and_numbers_come_back_exactly_as_the_probe_sent_them() {
+        let rounds: usize = std::env::var("AGENT_READER_ROUNDS")
+            .ok()
+            .and_then(|rounds| rounds.parse().ok())
+            .unwrap_or(4);
+        let mut random = Random(0x9e37_79b9_7f4a_7c15);
+        for round in 0..rounds {
+            let signed_char = round % 2 == 0;
+            let mut input = Vec::new();
+            let mut expected = Vec::new();
+            for _ in 0..250 {
+                let pid = random.next() as u32 >> 1;
+                let comm = random.name(15);
+                let mut text = Vec::new();
+                let mut record = serde_json::json!({ "type": "syscall", "pid": pid });
+                let kind = random.below(4);
+                match kind {
+                    0 | 1 => {
+                        let result = match random.below(3) {
+                            0 => -(1 + random.below(4095) as i64),
+                            1 => random.below(1024) as i64,
+                            _ => (random.next() >> 1) as i64,
+                        };
+                        let errno = if result < 0 { -result } else { 0 };
+                        let name = ["execve", "openat"][kind];
+                        text.extend_from_slice(
+                            format!("{name} pid={pid} return_value={result} errno={errno}")
+                                .as_bytes(),
+                        );
+                        record["kind"] = ["execve", "open_at"][kind].into();
+                        record["return_value"] = result.into();
+                        record["errno"] = errno.into();
+                    }
+                    2 => {
+                        // The probe prints the size as a signed number.
+                        let bytes = random.next() >> random.below(64);
+                        text.extend_from_slice(
+                            format!("write pid={pid} bytes={}", bytes as i64).as_bytes(),
+                        );
+                        record["kind"] = "write".into();
+                        record["bytes"] = bytes.into();
+                    }
+                    _ => {
+                        let fd = random.next() as i32;
+                        text.extend_from_slice(format!("connect pid={pid} fd={fd}").as_bytes());
+                        record["kind"] = "connect".into();
+                        record["fd"] = fd.into();
+                    }
+                }
+                text.extend_from_slice(b" comm=");
+                text.extend_from_slice(&comm);
+                text.resize(text.len() + 15 - comm.len(), b' ');
+                // The parser cannot tell padding from spaces that end a name.
+                let name_end = comm
+                    .iter()
+                    .rposition(|byte| *byte != b' ')
+                    .map_or(0, |last| last + 1);
+                record["comm"] = String::from_utf8_lossy(&comm[..name_end]).into();
+                if kind < 2 {
+                    let file = random.name(300);
+                    text.extend_from_slice(b" file=");
+                    text.extend_from_slice(&file);
+                    record["file"] = String::from_utf8_lossy(&file).into();
+                }
+                text.push(b'\n');
+                input.extend_from_slice(b"{\"type\": \"printf\", \"data\": \"");
+                input.extend_from_slice(&bpftrace_escape(&text, signed_char));
+                input.extend_from_slice(b"\"}\n");
+                expected.push(record);
+            }
+            let run = run(&input);
+            assert_eq!(run.summary.unparsed_lines, 0, "round {round}");
+            assert_eq!(run.records.len(), expected.len(), "round {round}");
+            for (mut written, expected) in run.records.into_iter().zip(expected) {
+                written.as_object_mut().unwrap().remove("timestamp_unix_ms");
+                assert_eq!(written, expected, "round {round}");
+            }
+        }
+    }
+
+    #[test]
+    fn damaged_or_random_output_is_counted_and_never_stops_the_reader() {
+        let rounds: usize = std::env::var("AGENT_READER_ROUNDS")
+            .ok()
+            .and_then(|rounds| rounds.parse().ok())
+            .unwrap_or(4);
+        let mut random = Random(0xd1b5_4a32_d192_ed03);
+        let valid = [
+            event(
+                "openat pid=7 return_value=-2 errno=2",
+                "sh",
+                " file=/etc/missing",
+            ),
+            event("execve pid=7 return_value=0 errno=0", "sh", " file=/bin/sh"),
+            event("write pid=7 bytes=12", "sh", ""),
+            event("connect pid=7 fd=3", "sh", ""),
+            message("{\"type\": \"lost_events\", \"data\": {\"events\": 3}}"),
+            message("{\"type\": \"map\", \"data\": {\"@agent_seen_open\": 2}}"),
+        ];
+        for round in 0..rounds {
+            let mut input = Vec::new();
+            let mut lines = 0;
+            for _ in 0..250 {
+                let mut line = match random.below(4) {
+                    // Bytes with no structure at all.
+                    0 => (0..random.below(120))
+                        .map(|_| random.next() as u8)
+                        .collect(),
+                    // A real message with a few bytes changed, cut or added.
+                    _ => {
+                        let mut line = valid[random.below(valid.len())].clone();
+                        for _ in 0..1 + random.below(4) {
+                            let at = random.below(line.len().max(1)).min(line.len());
+                            match random.below(3) {
+                                0 if at < line.len() => line[at] = random.next() as u8,
+                                1 if at < line.len() => {
+                                    line.remove(at);
+                                }
+                                _ => {
+                                    let inserted = random.name(12);
+                                    line.splice(at..at, inserted);
+                                }
+                            }
+                        }
+                        line
+                    }
+                };
+                // One line of collector output is one message at most.
+                line.retain(|byte| *byte != b'\n');
+                if !line.trim_ascii().is_empty() {
+                    lines += 1;
+                }
+                input.extend_from_slice(&line);
+                input.push(b'\n');
+            }
+            let run = run(&input);
+            assert_eq!(fatal(&run.events), 0, "round {round}");
+            assert!(
+                run.records.len() as u64 + run.summary.unparsed_lines <= lines,
+                "round {round}: a line became more than one record"
+            );
+        }
+    }
 }

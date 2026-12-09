@@ -22,6 +22,7 @@ This file tracks notable repo changes in progress on this branch.
 ### Verification
 
 - Add `scripts/test-agent-capture.sh` to the in-container acceptance: five traced workloads cover the open family, exec results, hostile and undecodable names, concurrent threads, an exec from a thread, an event burst with and without enough buffer, and a full task table.
+- In-container agent: randomized reader tests build names from the bytes that frame a message or a field, pass them through bpftrace's JSON escaping for a signed and an unsigned `char`, and require every record back unchanged. Damaged collector output must be counted and skipped without stopping the reader.
 
 ## v0.2.0-alpha.5 - 2026-12-01
 
