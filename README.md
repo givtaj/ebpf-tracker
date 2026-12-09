@@ -34,6 +34,15 @@ node crates/ebpf-tracker-viewer/assets/live-trace-matrix.js \
   --replay crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl
 ```
 
+The [static website](./site/) also lets you filter the two synthetic opens
+in a browser. It reconstructs the sample from the alpha.5 fixture. To preview
+it locally, run this from the checkout root and open
+[the explorer](http://127.0.0.1:8000/#explorer).
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory site
+```
+
 ## Choose a workflow
 
 | What do you want to do? | What you need | Start here |

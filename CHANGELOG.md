@@ -4,6 +4,11 @@ This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
 
+### Added
+
+- Include the static browser explorer and its two synthetic alpha.5 file opens
+  under [site](site/) for local preview.
+
 ### Fixed
 
 - Check the capture's SHA-256 before reusing a replay viewer. Report rejected
