@@ -4,6 +4,12 @@ This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
 
+### Fixed
+
+- Check the capture's SHA-256 before reusing a replay viewer. Report rejected
+  lines in the terminal and viewer while preserving the readable records.
+  Attribute Session Map opens and counts to the observed PID and command name.
+
 ## v0.2.0-alpha.5 - 2026-12-01
 
 ### Added

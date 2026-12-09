@@ -28,6 +28,24 @@ cargo viewer --speed 2 --interval-ms 50 --focus-comm node \
 The bundled fixtures use the shared JSON contract, including `open_at` for the
 JSON event kind (`openat` remains the raw/aggregate spelling).
 
+Repeating a replay command reuses a running viewer when the capture bytes
+match. Replacing a file at the same path opens a new viewer. The original
+viewer stays available for comparison.
+
+Replay keeps readable records on either side of a malformed line. The terminal
+and viewer progress report how many lines were rejected and the first affected
+line in the original file, counting from 1. For example, a truncated fifth line
+after four valid records shows `4 / 4 · 1 line rejected (first at line 5)`.
+Blank lines still count toward line numbers. Mixed `.log` files may also contain
+ordinary application output, which replay skips when counting records and rejections.
+
+The Session Map groups the latest 24 observed syscalls by PID and command name.
+When several PIDs match the focused name, it shows the most recently active one.
+The map links that group to its most recent open on up to four distinct
+application file paths. Up to four other observed groups appear beside it with
+their own counts. The journey shows the PID for each displayed event, including
+recorded exec attempts.
+
 ## Live Mode
 
 ```bash

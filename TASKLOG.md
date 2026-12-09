@@ -12,6 +12,10 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ## Active
 
+### First Trace
+
+- 2026-12-09 | Task: Make the missing-file investigation reproducible from a clean checkout, from the synthetic explorer through catalog capture and saved replay | Owner: Codex with viewer, catalog and site reviewers | Status: in progress | Output: viewer, examples and site source
+
 ### Alpha.5 release
 
 - 2026-12-01 | Task: Publish the onboarding changes as alpha.5 and verify the downloaded CLI's bundled replay outside a checkout | Owner: Codex with release documentation and installed-binary verification reviewers | Status: completed. Exact-tag workflow and native gates passed. Both public CLI archives replayed the embedded example with fresh caches and zero Docker calls. | Output: v0.2.0-alpha.5 and `docs/alpha-validation.md`

@@ -160,6 +160,7 @@ echo "[release-check] built release binary --help / replay --help / demo --list"
 if [[ "${run_customer_ux}" -eq 1 || "${run_dashboard_smoke}" -eq 1 ]]; then
   echo "[release-check] root CLI offline replay smoke"
   bash scripts/replay-smoke.sh --tracker "${tracker_binary}"
+  node --test crates/ebpf-tracker-viewer/tests/replay-reuse.test.cjs
 fi
 
 if [[ "${run_runtime_smoke}" -eq 1 ]]; then

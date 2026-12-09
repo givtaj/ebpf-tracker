@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+const { createHash } = require("crypto");
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
@@ -10,6 +11,7 @@ const DEFAULT_HOST = "127.0.0.1";
 const USER_FACING_TARGET = ["ebpf-tracker", "demo", "session-io-demo"];
 const REPO_FALLBACK_TARGET = ["./target/debug/ebpf-tracker", "demo", "session-io-demo"];
 const MAX_PORT_RETRIES = 16;
+const REPLAY_RECORD_TYPES = new Set(["session", "syscall", "aggregate"]);
 const BUNDLED_REPLAYS = [
   {
     id: "bundled:axum-missing-file",
@@ -45,29 +47,25 @@ async function main() {
   const options = parseArgs(process.argv.slice(2));
   const state = createState();
   state.library = discoverReplayLibrary();
-  state.command = formatSourceLabel(options);
-  state.mode = options.replayFile ? "replay" : "live";
-  state.status = "starting";
-
-  const reused = await findReusableViewer(options, state.command, state.mode);
+  const command = formatSourceLabel(options);
+  let capture = options.replayFile ? readReplayCapture(options.replayFile) : null;
+  const reused = await findReusableViewer(options, command, capture?.sha256);
   if (reused) {
-    console.error(`live trace viewer on ${reused}`);
-    console.error(`reusing existing viewer: ${state.command.join(" ")}`);
+    warnAboutRejectedLines(reused.progress);
+    console.error(`live trace viewer on ${reused.url}`);
+    console.error(`reusing existing viewer: ${command.join(" ")}`);
     return;
   }
 
   const server = http.createServer((req, res) => routeRequest(req, res, state));
-  const startSource = () => {
-    beginSource(state, options);
-  };
-
   const announceListening = () => {
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : options.port;
     const url = `http://${options.host}:${port}`;
     state.url = url;
     state.status = "running";
-    startSource();
+    beginSource(state, options, capture);
+    capture = null;
     console.error(`live trace viewer on ${url}`);
     console.error(`${state.mode === "replay" ? "replaying" : "tracing"}: ${state.command.join(" ")}`);
     broadcast(state, "status", {
@@ -92,9 +90,10 @@ async function main() {
       throw error;
     });
 
-    server.listen(port, options.host, announceListening);
+    server.listen(port, options.host);
   };
 
+  server.once("listening", announceListening);
   listenOnPort(options.port, MAX_PORT_RETRIES);
 
   const shutdown = (signal) => {
@@ -297,6 +296,7 @@ function createState() {
     url: null,
     command: [],
     mode: "live",
+    replaySha256: null,
     status: "starting",
     progress: { emitted: 0, total: 0 },
     branding: null,
@@ -325,13 +325,14 @@ function defaultReplayState() {
   };
 }
 
-function beginSource(state, options) {
+function beginSource(state, options, capture) {
   const generation = state.sourceGeneration + 1;
   state.sourceGeneration = generation;
   state.source = null;
   state.activeLibraryId = options.libraryId || null;
   state.command = formatSourceLabel(options);
-  state.mode = options.replayFile ? "replay" : "live";
+  state.mode = capture ? "replay" : "live";
+  state.replaySha256 = capture?.sha256 ?? null;
   state.status = "running";
   state.tracerEnded = false;
   state.exitCode = null;
@@ -341,10 +342,10 @@ function beginSource(state, options) {
   state.replay = defaultReplayState();
   clearTraceState(state);
 
-  const source = options.replayFile
-    ? startReplay(options, state, generation, (code, signal) => finishSource(state, generation, code, signal))
-    : startTracer(options, state, generation, (code, signal) => finishSource(state, generation, code, signal));
-  state.source = source;
+  const onEnd = (code, signal) => finishSource(state, generation, code, signal);
+  state.source = capture
+    ? startReplay(options, capture, state, generation, onEnd)
+    : startTracer(options, state, generation, onEnd);
 }
 
 function discoverReplayLibrary() {
@@ -501,22 +502,12 @@ function summarizeReplayFile(replayFile) {
 
   try {
     const text = fs.readFileSync(replayFile, "utf8");
-    for (const line of text.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed) {
-        continue;
-      }
-      let record;
-      try {
-        record = JSON.parse(trimmed);
-      } catch {
-        continue;
-      }
+    scanReplayLines(text, replayFile, record => {
       totalRecords += 1;
       if (!demoName && record.type === "session" && record.demo_name) {
         demoName = String(record.demo_name);
       }
-    }
+    });
   } catch {
     return null;
   }
@@ -536,16 +527,22 @@ function humanizeDemoName(name) {
     .join(" ");
 }
 
-async function findReusableViewer(options, desiredCommand, desiredMode) {
+async function findReusableViewer(options, desiredCommand, replaySha256) {
+  const desiredMode = options.replayFile ? "replay" : "live";
   for (let offset = 0; offset <= MAX_PORT_RETRIES; offset += 1) {
     const port = options.port + offset;
     const snapshot = await fetchSnapshot(options.host, port);
     if (!snapshot) {
       continue;
     }
-    if (snapshot.mode === desiredMode && sameCommand(snapshot.command, desiredCommand)) {
-      return `http://${options.host}:${port}`;
+    if (snapshot.mode !== desiredMode || !sameCommand(snapshot.command, desiredCommand)) {
+      continue;
     }
+    if (desiredMode === "replay" &&
+        (snapshot.replaySha256 !== replaySha256 || !Number.isInteger(snapshot.progress?.rejectedLines))) {
+      continue;
+    }
+    return { url: `http://${options.host}:${port}`, progress: snapshot.progress };
   }
 
   return null;
@@ -688,10 +685,16 @@ function startTracer(options, state, generation, onEnd) {
   };
 }
 
-function startReplay(options, state, generation, onEnd) {
+function startReplay(options, capture, state, generation, onEnd) {
   const isActive = () => generation === state.sourceGeneration;
-  const replayRecords = loadReplayRecords(options.replayFile, options.focusComm);
-  state.progress.total = replayRecords.length;
+  const replayRecords = [];
+  const diagnostics = scanReplayLines(capture.bytes.toString("utf8"), options.replayFile, record => {
+    if (!options.focusComm || record.type !== "syscall" || record.comm === options.focusComm) {
+      replayRecords.push(record);
+    }
+  });
+  state.progress = { emitted: 0, total: replayRecords.length, ...diagnostics };
+  warnAboutRejectedLines(state.progress);
   state.replay.supported = true;
   state.replay.speed = options.replayIntervalMs ? 1 : options.replaySpeed;
   state.replay.stepSize = 8;
@@ -980,13 +983,19 @@ function formatSourceLabel(options) {
   return options.command.slice();
 }
 
-function loadReplayRecords(replayFile, focusComm) {
-  const text = fs.readFileSync(replayFile, "utf8");
-  const records = [];
+function readReplayCapture(replayFile) {
+  // Hash and play the same bytes even if the path is replaced during viewer discovery.
+  const bytes = fs.readFileSync(replayFile);
+  return { bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+}
 
-  for (const line of text.split(/\r?\n/)) {
+function scanReplayLines(text, replayFile, onRecord) {
+  const mixedLog = path.extname(replayFile).toLowerCase() === ".log";
+  let rejectedLines = 0;
+  let firstRejectedLine = null;
+  for (const [index, line] of text.split(/\r?\n/).entries()) {
     const trimmed = line.trim();
-    if (!trimmed) {
+    if (!trimmed || (mixedLog && !trimmed.startsWith("{"))) {
       continue;
     }
 
@@ -994,21 +1003,25 @@ function loadReplayRecords(replayFile, focusComm) {
     try {
       record = JSON.parse(trimmed);
     } catch {
-      continue;
+      // An unreadable record is counted below; later lines can still be replayed.
     }
-
-    if (
-      focusComm &&
-      record.type === "syscall" &&
-      record.comm !== focusComm
-    ) {
-      continue;
+    if (REPLAY_RECORD_TYPES.has(record?.type)) {
+      onRecord(record);
+    } else if (!mixedLog || record === undefined) {
+      // Mixed logs may contain valid application JSON alongside trace records.
+      rejectedLines += 1;
+      firstRejectedLine ??= index + 1;
     }
-
-    records.push(record);
   }
+  return { rejectedLines, firstRejectedLine };
+}
 
-  return records;
+function warnAboutRejectedLines(progress) {
+  if (progress?.rejectedLines) {
+    const { rejectedLines, firstRejectedLine } = progress;
+    const unit = rejectedLines === 1 ? "line" : "lines";
+    console.error(`Partial replay: ${rejectedLines} ${unit} rejected (first at line ${firstRejectedLine})`);
+  }
 }
 
 function replayDelayMs(records, nextIndex, speed, intervalMs) {
@@ -1223,6 +1236,13 @@ function loadLibraryEntry(state, entryId) {
     return { ok: false, message: `unknown library entry: ${entryId}` };
   }
 
+  let capture;
+  try {
+    capture = readReplayCapture(entry.replayFile);
+  } catch {
+    return { ok: false, message: "Selected replay is no longer readable" };
+  }
+
   if (state.source && typeof state.source.stop === "function") {
     state.source.stop("SIGTERM");
   }
@@ -1236,7 +1256,7 @@ function loadLibraryEntry(state, entryId) {
     libraryId: entry.id
   };
 
-  beginSource(state, options);
+  beginSource(state, options, capture);
   broadcast(state, "snapshot", buildSnapshot(state));
   broadcast(state, "status", {
     status: state.status,
@@ -1258,7 +1278,7 @@ function routeRequest(req, res, state) {
   }
 
   if (req.url === "/snapshot") {
-    respondJson(res, 200, buildSnapshot(state));
+    respondJson(res, 200, { ...buildSnapshot(state), replaySha256: state.replaySha256 });
     return;
   }
 
@@ -2339,6 +2359,7 @@ function renderHtml() {
         <div class="stack">
           <section class="panel section">
             <h2>Session Map</h2>
+            <p>Activity in the latest 24 syscalls, grouped by PID and command name. File links show opens by the focused process.</p>
             <div class="diagram-shell" id="trace-map"></div>
           </section>
           <section class="transport-deck" id="transport-deck">
@@ -2515,7 +2536,7 @@ function renderHtml() {
           showSourceMode(payload.mode);
         }
         if (payload.progress) {
-          els.progressBox.textContent = payload.progress.emitted + " / " + payload.progress.total;
+          renderProgress(payload.progress);
         }
         if (payload.replay) {
           applyReplayState(payload.replay, payload.progress || null);
@@ -2559,6 +2580,15 @@ function renderHtml() {
         sendControl("load_library_entry", { id: button.getAttribute("data-library-id") });
       });
 
+      function renderProgress(progress) {
+        let text = progress.emitted + " / " + progress.total;
+        if (progress.rejectedLines) {
+          const unit = progress.rejectedLines === 1 ? "line" : "lines";
+          text += " · " + progress.rejectedLines + " " + unit + " rejected (first at line " + progress.firstRejectedLine + ")";
+        }
+        els.progressBox.textContent = text;
+      }
+
       function renderSnapshot(snapshot) {
         applyBranding(snapshot.branding);
         const focusedSnapshot = buildFocusedSnapshot(snapshot);
@@ -2580,7 +2610,7 @@ function renderHtml() {
         }
         els.focusBox.textContent = primary;
         if (snapshot.progress) {
-          els.progressBox.textContent = snapshot.progress.emitted + " / " + snapshot.progress.total;
+          renderProgress(snapshot.progress);
         }
         applyReplayState(snapshot.replay || { supported: false }, snapshot.progress || null);
         els.open.textContent = formatNumber(snapshot.counters.open_at);
@@ -2603,7 +2633,7 @@ function renderHtml() {
           : '<p>No failed file opens observed. Opens with unknown outcomes are not counted as successful.</p>');
         applyHeroStory(focusedSnapshot);
         setMarkup(els.traceWaterfall, renderWaterfall(displayEvents));
-        setMarkup(els.traceMap, renderTraceMap(focusedSnapshot));
+        setMarkup(els.traceMap, renderTraceMap(snapshot.recentEvents, primary));
         if (snapshot.mode === "replay") {
           state.recentRain = displayEvents.slice(0, 18);
           addRainFrame();
@@ -3038,195 +3068,120 @@ function renderHtml() {
         '</svg>';
       }
 
-      function renderTraceMap(snapshot) {
-        const primary = snapshot.primaryProcess || pickPrimaryProcess(snapshot);
+      function renderTraceMap(events, primary) {
+        if (!events?.length) {
+          return '<svg viewBox="0 0 860 430" role="img" aria-label="Empty session map">' +
+            '<rect width="860" height="430" fill="rgba(0,0,0,0.18)"></rect>' +
+            '<text x="430" y="214" text-anchor="middle" fill="rgba(165,255,180,0.68)" font-size="18" font-family="IBM Plex Mono, monospace">No syscalls observed yet.</text>' +
+          '</svg>';
+        }
+
+        // Snapshot events are newest first. For a shared name, focus the most recently active PID.
+        const processes = [];
+        for (const event of events) {
+          const comm = event.comm || "unknown";
+          const pid = event.pid ?? null;
+          let process = processes.find((entry) => entry.pid === pid && entry.comm === comm);
+          if (!process) {
+            process = { comm, pid, events: [] };
+            processes.push(process);
+          }
+          process.events.push(event);
+        }
+        const focus = processes.find((entry) => entry.comm === primary);
+        const focusEvents = focus?.events || [];
+        const centerStats = mapProcessStats(focusEvents);
+        const focusDetail = focus ? "PID " + (focus.pid ?? "unknown") : "No events in this window";
+        const files = new Map();
+        for (const event of focusEvents) {
+          if (event.kind === "open_at" && event.file && !isInfraPath(event.file) && !files.has(event.file)) {
+            files.set(event.file, event);
+          }
+        }
+        const fileNodes = [...files.values()].slice(0, 4).map((event, index) => {
+          const outcome = event.open_outcome;
+          const failed = outcome?.status === "failed";
+          return {
+            x: 232, y: 104 + index * 72, anchor: "end",
+            title: mapPathLabel(event.file),
+            detail: failed ? "failed: " + outcome.label.split(":")[0] : outcome?.label || "attempt (outcome unknown)",
+            color: failed ? "#ff5f7a" : "#7bffb9"
+          };
+        });
+        const peers = processes.filter((entry) => entry !== focus).slice(0, 4);
+        const peerNodes = peers.map((entry, index) => renderMapNode({
+          x: 578, y: 104 + index * 72, anchor: "start", width: 234,
+          title: entry.comm + " · PID " + (entry.pid ?? "unknown"),
+          detail: mapStatsLabel(mapProcessStats(entry.events)),
+          color: "#ffd84d"
+        })).join("");
+
         const width = 860;
-        const height = 430;
-        const shellX = 20;
-        const shellY = 18;
-        const shellWidth = 820;
-        const shellHeight = 394;
         const centerX = 430;
         const centerY = 176;
         const centerWidth = 216;
         const centerHeight = 136;
-        const leftX = 232;
-        const rightX = 628;
-        const inputs = buildSessionInputNodes(snapshot).slice(0, 4);
-        const outputs = buildSessionOutputNodes(snapshot, primary).slice(0, 4);
-        const journey = buildSessionJourney(snapshot, primary).slice(0, 4);
-        const centerStats = summarizePrimaryStats(snapshot, primary);
-
-        if (!inputs.length && !outputs.length && !journey.length) {
-          return '<svg viewBox="0 0 860 430" role="img" aria-label="Empty session map">' +
-            '<rect width="860" height="430" fill="rgba(0,0,0,0.18)"></rect>' +
-            '<text x="430" y="214" text-anchor="middle" fill="rgba(165,255,180,0.68)" font-size="18" font-family="IBM Plex Mono, monospace">No trace relationships yet.</text>' +
-          '</svg>';
-        }
-
-        const leftNodes = inputs.map((entry, index) => ({
-          ...entry,
-          x: leftX,
-          y: 104 + index * 72,
-          anchor: "end"
-        }));
-
-        const rightNodes = outputs.map((entry, index) => ({
-          ...entry,
-          x: rightX,
-          y: 104 + index * 72,
-          anchor: "start"
-        }));
-
-        const leftEdges = leftNodes.map((node, index) =>
-          renderSessionEdge({
-            fromX: node.x,
-            fromY: node.y,
-            toX: centerX - centerWidth / 2,
-            toY: centerY - 28 + index * 10,
-            color: node.color,
-            label: node.edgeLabel
-          })
-        ).join("");
-
-        const rightEdges = rightNodes.map((node, index) =>
-          renderSessionEdge({
-            fromX: centerX + centerWidth / 2,
-            fromY: centerY - 16 + index * 12,
-            toX: node.x,
-            toY: node.y,
-            color: node.color,
-            label: node.edgeLabel
-          })
-        ).join("");
-
-        const leftBoxes = leftNodes.map((node) => renderMapNode(node)).join("");
-        const rightBoxes = rightNodes.map((node) => renderMapNode(node)).join("");
-        const statChips = renderCenterStatChips(centerX, centerY + 18, centerStats);
-        const journeyStrip = journey.length
-          ? renderJourneyStrip(journey, width, 318)
-          : '<text x="430" y="348" text-anchor="middle" fill="rgba(165,255,180,0.58)" font-size="12" font-family="IBM Plex Mono, monospace">No recent flow cues yet.</text>';
+        const rowCount = Math.max(fileNodes.length, peers.length);
+        const journeyY = Math.max(318, 104 + (rowCount - 1) * 72 + 72);
+        const height = journeyY + 112;
+        const journey = buildSessionJourney(events, primary);
+        const fileEdges = fileNodes.map((node, index) => renderSessionEdge({
+          fromX: node.x,
+          fromY: node.y,
+          toX: centerX - centerWidth / 2,
+          toY: centerY - 28 + index * 10,
+          color: node.color,
+          label: "open_at"
+        })).join("");
 
         return '<svg viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="Session map">' +
           '<rect width="' + width + '" height="' + height + '" fill="rgba(0,0,0,0.14)"></rect>' +
-          '<rect x="' + shellX + '" y="' + shellY + '" width="' + shellWidth + '" height="' + shellHeight + '" rx="36" fill="rgba(4,10,16,0.62)" stroke="rgba(60,255,20,0.22)" stroke-width="2"></rect>' +
-          '<text x="44" y="42" fill="rgba(165,255,180,0.72)" font-size="12" font-family="IBM Plex Mono, monospace">inputs</text>' +
-          '<text x="430" y="42" text-anchor="middle" fill="rgba(165,255,180,0.72)" font-size="12" font-family="IBM Plex Mono, monospace">workload</text>' +
-          '<text x="816" y="42" text-anchor="end" fill="rgba(165,255,180,0.72)" font-size="12" font-family="IBM Plex Mono, monospace">outputs</text>' +
+          '<rect x="20" y="18" width="820" height="' + (height - 36) + '" rx="36" fill="rgba(4,10,16,0.62)" stroke="rgba(60,255,20,0.22)" stroke-width="2"></rect>' +
+          '<text x="44" y="42" fill="rgba(165,255,180,0.72)" font-size="12" font-family="IBM Plex Mono, monospace">recent file opens</text>' +
+          '<text x="430" y="42" text-anchor="middle" fill="rgba(165,255,180,0.72)" font-size="12" font-family="IBM Plex Mono, monospace">focused process</text>' +
+          '<text x="816" y="42" text-anchor="end" fill="rgba(165,255,180,0.72)" font-size="12" font-family="IBM Plex Mono, monospace">other observed processes</text>' +
           '<line x1="46" y1="66" x2="814" y2="66" stroke="rgba(60,255,20,0.12)" stroke-width="1"></line>' +
-          leftEdges +
-          rightEdges +
-          leftBoxes +
-          rightBoxes +
-          renderCenterNode(centerX, centerY, centerWidth, centerHeight, primary, centerStats) +
-          statChips +
-          '<text x="48" y="296" fill="rgba(165,255,180,0.72)" font-size="12" font-family="IBM Plex Mono, monospace">journey</text>' +
-          journeyStrip +
+          fileEdges + fileNodes.map(renderMapNode).join("") +
+          '<g role="group" aria-label="Focused process">' +
+            renderCenterNode(centerX, centerY, centerWidth, centerHeight, primary, focusDetail, centerStats) +
+            renderCenterStatChips(centerX, centerY + 18, centerStats) + '</g>' +
+          '<g role="group" aria-label="Other observed processes">' + peerNodes + '</g>' +
+          '<text x="48" y="' + (journeyY - 22) + '" fill="rgba(165,255,180,0.72)" font-size="12" font-family="IBM Plex Mono, monospace">journey</text>' +
+          renderJourneyStrip(journey, width, journeyY) +
         '</svg>';
       }
 
-      function buildSessionInputNodes(snapshot) {
-        const nodes = [];
-        for (const entry of snapshot.topFiles || []) {
-          const role = classifySessionFile(entry.file);
-          if (role === "artifact" || role === "infra") {
-            continue;
-          }
-          nodes.push({
-            title: mapPathLabel(entry.file),
-            detail: formatNumber(entry.count) + " open_at",
-            color: role === "template" ? "#8af2d3" : "#7bffb9",
-            edgeLabel: role === "template" ? "template" : "open_at"
-          });
-        }
-        return nodes;
-      }
-
-      function buildSessionOutputNodes(snapshot, primary) {
-        const nodes = [];
-
-        for (const entry of snapshot.topFiles || []) {
-          if (classifySessionFile(entry.file) !== "artifact") {
-            continue;
-          }
-          nodes.push({
-            title: mapPathLabel(entry.file),
-            detail: formatNumber(entry.count) + " open attempts",
-            color: "#b7ff6d",
-            edgeLabel: "artifact"
-          });
-        }
-
-        if ((snapshot.counters.connect || 0) > 0) {
-          nodes.push({
-            title: "network",
-            detail: formatNumber(snapshot.counters.connect) + " connect",
-            color: "#72b6ff",
-            edgeLabel: "connect"
-          });
-        }
-        if ((snapshot.counters.write || 0) > 0) {
-          nodes.push({
-            title: "writes",
-            detail: formatBytes(snapshot.counters.bytes || 0),
-            color: "#ff5f7a",
-            edgeLabel: "write"
-          });
-        }
-
-        const otherProcesses = (snapshot.topProcesses || [])
-          .filter((entry) => entry.comm !== primary && !isWrapperProcess(entry.comm))
-          .slice(0, 2);
-        for (const entry of otherProcesses) {
-          nodes.push({
-            title: entry.comm,
-            detail: formatNumber(entry.count) + " events",
-            color: "#ffd84d",
-            edgeLabel: "execve"
-          });
-        }
-
-        return nodes;
-      }
-
-      function summarizePrimaryStats(snapshot, primary) {
-        const recentPrimaryEvents = (snapshot.recentEvents || []).filter((event) => event.comm === primary);
-        const counts = { open_at: 0, connect: 0, write: 0, execve: 0 };
-        for (const event of recentPrimaryEvents) {
+      function mapProcessStats(events) {
+        const counts = { open_at: 0, connect: 0, write: 0 };
+        for (const event of events) {
           if (Object.hasOwn(counts, event.kind)) {
             counts[event.kind] += 1;
           }
         }
-
         return [
-          {
-            label: "open",
-            value: formatNumber(counts.open_at || snapshot.counters.open_at || 0),
-            color: "#7bffb9"
-          },
-          {
-            label: "connect",
-            value: formatNumber(counts.connect || snapshot.counters.connect || 0),
-            color: "#72b6ff"
-          },
-          {
-            label: "write",
-            value: formatNumber(counts.write || snapshot.counters.write || 0),
-            color: "#ff5f7a"
-          }
+          { label: "open", value: formatNumber(counts.open_at), color: "#7bffb9" },
+          { label: "connect", value: formatNumber(counts.connect), color: "#72b6ff" },
+          { label: "write", value: formatNumber(counts.write), color: "#ff5f7a" }
         ];
       }
 
-      function buildSessionJourney(snapshot, primary) {
+      function mapStatsLabel(stats) {
+        return stats.map((entry) => entry.value + " " + entry.label).join(" / ");
+      }
+
+      function buildSessionJourney(events, primary) {
         const steps = [];
-        const ordered = selectDisplayEvents(snapshot.recentEvents || []).slice().reverse();
+        const ordered = selectDisplayEvents(events, primary).slice().reverse();
         for (const event of ordered) {
           const step = journeyStepForEvent(event, primary);
           if (!step) {
             continue;
           }
+          step.pid = event.pid;
+          step.comm = event.comm;
           const previous = steps[steps.length - 1];
-          if (previous && previous.title === step.title && previous.kind === step.kind && previous.detail === step.detail) {
+          if (previous && previous.pid === step.pid && previous.comm === step.comm &&
+              previous.title === step.title && previous.kind === step.kind && previous.detail === step.detail) {
             continue;
           }
           steps.push(step);
@@ -3234,15 +3189,7 @@ function renderHtml() {
             break;
           }
         }
-
-        if (!steps.length && (snapshot.counters.connect || 0) > 0) {
-          steps.push({ kind: "connect", title: "network", detail: formatNumber(snapshot.counters.connect) + " connect", color: "#72b6ff" });
-        }
-        if (steps.length < 4 && (snapshot.counters.write || 0) > 0) {
-          steps.push({ kind: "write", title: "writes", detail: formatBytes(snapshot.counters.bytes || 0), color: "#ff5f7a" });
-        }
-
-        return steps.slice(0, 4);
+        return steps;
       }
 
       function journeyStepForEvent(event, primary) {
@@ -3276,7 +3223,7 @@ function renderHtml() {
           return {
             kind: "execve",
             title: event.comm || "process",
-            detail: "exec boundary",
+            detail: "exec attempt",
             color: "#ffd84d"
           };
         }
@@ -3297,13 +3244,13 @@ function renderHtml() {
         return path + pill;
       }
 
-      function renderCenterNode(centerX, centerY, width, height, primary, stats) {
+      function renderCenterNode(centerX, centerY, width, height, primary, detail, stats) {
         return '<g>' +
           '<rect x="' + (centerX - width / 2) + '" y="' + (centerY - height / 2) + '" width="' + width + '" height="' + height + '" rx="30" fill="rgba(25,76,25,0.34)" stroke="rgba(114,255,128,0.52)" stroke-width="2"></rect>' +
           '<rect x="' + (centerX - width / 2 + 12) + '" y="' + (centerY - height / 2 + 12) + '" width="' + (width - 24) + '" height="' + (height - 24) + '" rx="22" fill="rgba(9,20,14,0.8)" stroke="rgba(123,255,185,0.16)"></rect>' +
           '<text x="' + centerX + '" y="' + (centerY - 28) + '" text-anchor="middle" fill="#e7ffe9" font-size="16" font-weight="700" font-family="IBM Plex Sans, sans-serif">' + escapeHtml(primary) + '</text>' +
-          '<text x="' + centerX + '" y="' + (centerY - 8) + '" text-anchor="middle" fill="rgba(165,255,180,0.72)" font-size="11" font-family="IBM Plex Mono, monospace">current traced workload</text>' +
-          '<text x="' + centerX + '" y="' + (centerY + 62) + '" text-anchor="middle" fill="rgba(165,255,180,0.66)" font-size="11" font-family="IBM Plex Mono, monospace">' + stats.map((entry) => entry.value + " " + entry.label).join(" / ") + '</text>' +
+          '<text x="' + centerX + '" y="' + (centerY - 8) + '" text-anchor="middle" fill="rgba(165,255,180,0.72)" font-size="11" font-family="IBM Plex Mono, monospace">' + escapeHtml(detail) + '</text>' +
+          '<text x="' + centerX + '" y="' + (centerY + 62) + '" text-anchor="middle" fill="rgba(165,255,180,0.66)" font-size="11" font-family="IBM Plex Mono, monospace">' + mapStatsLabel(stats) + '</text>' +
         '</g>';
       }
 
@@ -3335,9 +3282,10 @@ function renderHtml() {
           const arrow = index < steps.length - 1
             ? '<path d="M ' + (x + pillWidth + 4) + ' ' + (y + pillHeight / 2) + ' L ' + (x + pillWidth + 12) + ' ' + (y + pillHeight / 2) + ' M ' + (x + pillWidth + 8) + ' ' + (y + pillHeight / 2 - 4) + ' L ' + (x + pillWidth + 12) + ' ' + (y + pillHeight / 2) + ' L ' + (x + pillWidth + 8) + ' ' + (y + pillHeight / 2 + 4) + '" fill="none" stroke="rgba(165,255,180,0.42)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path>'
             : "";
-          return '<g>' +
+          return '<g><title>' + escapeHtml((step.comm || "unknown") + " · PID " + (step.pid ?? "unknown")) + '</title>' +
             '<rect x="' + x + '" y="' + y + '" width="' + pillWidth + '" height="' + pillHeight + '" rx="18" fill="rgba(8,14,24,0.92)" stroke="' + step.color + '" stroke-opacity="0.32"></rect>' +
             '<text x="' + (x + 16) + '" y="' + (y + 20) + '" fill="' + step.color + '" font-size="10" font-family="IBM Plex Mono, monospace">' + escapeHtml(step.kind) + '</text>' +
+            '<text x="' + (x + pillWidth - 12) + '" y="' + (y + 20) + '" text-anchor="end" fill="rgba(165,255,180,0.68)" font-size="10" font-family="IBM Plex Mono, monospace">PID ' + escapeHtml(step.pid ?? "unknown") + '</text>' +
             '<text x="' + (x + 16) + '" y="' + (y + 34) + '" fill="#e7ffe9" font-size="13" font-weight="700" font-family="IBM Plex Sans, sans-serif">' + escapeHtml(step.title) + '</text>' +
             '<text x="' + (x + 16) + '" y="' + (y + 47) + '" fill="rgba(165,255,180,0.68)" font-size="11" font-family="IBM Plex Mono, monospace">' + escapeHtml(step.detail) + '</text>' +
             arrow +
@@ -3346,7 +3294,7 @@ function renderHtml() {
       }
 
       function renderMapNode(node) {
-        const width = 184;
+        const width = node.width || 184;
         const height = 60;
         const boxX = node.anchor === "end" ? node.x - width : node.x;
         const textX = node.anchor === "end" ? node.x - 16 : node.x + 16;
@@ -3387,10 +3335,6 @@ function renderHtml() {
           return parts[0];
         }
         return parts.slice(-2).join("/");
-      }
-
-      function isWrapperProcess(comm) {
-        return isInfraProcess(comm);
       }
 
       function pickPrimaryProcess(snapshot) {
@@ -3609,4 +3553,4 @@ function renderHtml() {
 </html>`;
 }
 
-module.exports = { createState, handleTraceRecord, buildSnapshot, clearTraceState, openOutcome, renderHtml };
+module.exports = { createState, handleTraceRecord, buildSnapshot, clearTraceState, openOutcome, renderHtml, scanReplayLines };
