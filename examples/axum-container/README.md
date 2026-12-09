@@ -96,12 +96,15 @@ totals of each capture:
   replaces the process from a thread that is not its main thread. The image
   carries a small `thread-cases` helper for this.
 - `burst` makes 300,000 one-byte writes in a row. `burst-small-buffer` repeats
-  that with a 32 KiB output buffer and requires the loss to be reported.
+  that with output buffers of eight pages and requires the loss to be
+  reported.
 - `tasks` starts more children than a deliberately small task table holds and
   requires the untracked ones to be counted.
 
-`capture/summary.json` records what each case measured. To run the same cases
-against a locally built agent without Docker, as root on a Linux host:
+`capture/summary.json` records what each case measured, and
+`capture/host.json` the bpftrace release, CPU count and kernel it ran on. To
+run the same cases against a locally built agent without Docker, as root on a
+Linux host:
 
 ```bash
 cargo build --release -p ebpf-tracker-agent

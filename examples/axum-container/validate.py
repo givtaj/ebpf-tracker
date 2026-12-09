@@ -159,6 +159,11 @@ require(all(result["app_reaped"] for result in lifecycle.values()), "lifecycle c
 capture_cases = json.loads((root / "capture/summary.json").read_text())
 require(set(capture_cases) == {"names", "threads", "burst", "burst-small-buffer", "tasks"},
         "required capture-accuracy cases were not verified")
+# The collector's release and the CPU count decide how much of a burst a
+# buffer holds, so the evidence has to say what the cases ran on.
+capture_host = json.loads((root / "capture/host.json").read_text())
+require(set(capture_host) == {"bpftrace", "cpus", "kernel", "machine"} and capture_host["cpus"] >= 1,
+        "capture-accuracy evidence must name its collector and host")
 
 summary = {
     "result": "passed", "fixture": "Axum 0.8 + separate PostgreSQL",
@@ -178,6 +183,7 @@ summary = {
     "closing_totals": totals,
     "negative_cases": negative_cases,
     "lifecycle": lifecycle,
+    "capture_host": capture_host,
     "capture_cases": capture_cases,
 }
 (root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")

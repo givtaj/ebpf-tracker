@@ -83,6 +83,26 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# What the cases run on. How much of a burst survives depends on the bpftrace
+# release, which decides whether the output buffer is shared or one per CPU,
+# and on the number of CPUs, so the evidence names both.
+host_probe='/usr/bin/bpftrace --version && getconf _NPROCESSORS_ONLN && uname -r && uname -m'
+if [[ -n "${image}" ]]; then
+  host_facts="$(docker run --rm --entrypoint /bin/sh "${image}" -c "${host_probe}")" || fail "could not read the collector's version from ${image}"
+else
+  host_facts="$(/bin/sh -c "${host_probe}")" || fail "could not read the collector's version"
+fi
+python3 - "${output_dir}" "${host_facts}" <<'PY'
+import json, pathlib, sys
+lines = sys.argv[2].splitlines()
+if len(lines) != 4 or not lines[1].isdigit():
+    sys.exit(f"agent capture: FAIL: unexpected host facts: {lines!r}")
+host = {"bpftrace": lines[0].removeprefix("bpftrace ").strip(), "cpus": int(lines[1]),
+        "kernel": lines[2], "machine": lines[3]}
+(pathlib.Path(sys.argv[1]) / "host.json").write_text(json.dumps(host, indent=2) + "\n")
+print("agent capture: host: " + json.dumps(host))
+PY
+
 # run_case <name> <expected exit> [NAME=value ...]
 # The workload is read from stdin. It runs as the application, from its own
 # directory, so it can use relative paths that stay short on every host.
