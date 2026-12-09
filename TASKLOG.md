@@ -112,6 +112,10 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ## Completed
 
+### Catalog example
+
+- 2026-12-19 | Task: Bring the disposable Axum catalog example from #9 onto `main` | Owner: Claude | Status: completed | Output: `examples/axum-catalog`, `examples/README.md`, the workflow table in `README.md`
+
 ### Open-Source Alpha Hardening
 
 - 2026-09-27 | Task: Turn the current experimental workbench into a trustworthy open-source alpha by isolating trace scope, documenting the privileged runtime boundary, repairing CI/release delivery, and validating one supported end-to-end workflow | Owner: Codex | Status: completed | Verification: strict v0.1.1 release gate passed twice; 121 tests passed; live bpftrace runtime, descendant isolation, all three customer journeys, and synthetic platform-archive checks passed | Output: runtime/probe changes, CI/release updates, focused public docs, verification evidence

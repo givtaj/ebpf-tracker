@@ -4,6 +4,12 @@ This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
 
+### Added
+
+- Add a [disposable Axum catalog](examples/axum-catalog/README.md) to record
+  two bounded sessions on native amd64 Linux, compare successful and missing
+  opens, and verify both saved recordings offline.
+
 ## v0.2.0-alpha.6 - 2026-12-14
 
 ### Added
