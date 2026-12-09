@@ -14,6 +14,7 @@ examples/**/target/
 examples/**/logs/
 examples/**/Cargo.lock
 !examples/axum-container/Cargo.lock
+!examples/axum-catalog/Cargo.lock
 examples/**/dist/
 probes/generated-config.bt
 output/

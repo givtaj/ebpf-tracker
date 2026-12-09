@@ -48,6 +48,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory site
 | What do you want to do? | What you need | Start here |
 | --- | --- | --- |
 | Inspect a saved capture | Host CLI and Node.js. Alpha.5 has CLI archives for Linux x86_64 and Intel macOS. On Apple Silicon you can use the Node.js command above or build the CLI from source. | [Replay controls](./docs/cli.md#dashboard-demo-and-replay) |
+| Compare two saved sessions from a disposable API | An isolated native Linux x86_64 host with privileged Docker and host PID access for collection. Python 3 and Node.js for offline inspection. | [Record and replay the catalog example](./examples/axum-catalog/README.md) |
 | Reproduce the failed open with a real collector | An isolated, trusted Docker host with Linux kernel tracing, privileged containers and host PID access. The fixture runs its own Axum API and PostgreSQL. | [Run the Axum example](./examples/axum-container/README.md) |
 | Trace your own Axum API | Debian 12 Bookworm app image, existing non-root app user and the same isolated Docker setup. Choose the runtime package for native Linux amd64 or arm64. | [Install the agent and collect a trace](./docs/in-container.md) |
 | Trace a trusted Rust or Node command | The host CLI wraps the command in its own privileged Docker runtime and mounts the project read-write. | [Command tracing and configuration](./docs/cli.md#run-mode) |

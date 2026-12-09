@@ -14,7 +14,7 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ### First Trace
 
-- 2026-12-09 | Task: Make the missing-file investigation reproducible from a clean checkout, from the synthetic explorer through catalog capture and saved replay | Owner: Codex with viewer, catalog and site reviewers | Status: in progress | Output: viewer, examples and site source
+- 2026-12-09 | Task: Make the missing-file investigation reproducible from a clean checkout | Owner: Codex with viewer, catalog and site reviewers | Status: source prepared. Offline replay, viewer regressions, static explorer and synthetic receipt checks passed. Independent cold catalog capture on native amd64 Linux is pending. | Output: `crates/ebpf-tracker-viewer`, `examples/axum-catalog` and `site`
 
 ### Alpha.5 release
 
