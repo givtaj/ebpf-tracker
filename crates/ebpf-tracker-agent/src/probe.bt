@@ -90,7 +90,9 @@ tracepoint:syscalls:sys_exit_execve
 tracepoint:syscalls:sys_enter_write
 /@agent_tids[tid] && pid != cpid/
 {
-  printf("write pid=%d bytes=%d comm=%-15s\n", pid, args->count, comm);
+  // The size is a 64-bit number. bpftrace prints only the low 32 bits of a
+  // value for a plain %d, so a request of 2 GiB or more needs %lu.
+  printf("write pid=%d bytes=%lu comm=%-15s\n", pid, args->count, comm);
   @agent_seen_write = count();
 }
 

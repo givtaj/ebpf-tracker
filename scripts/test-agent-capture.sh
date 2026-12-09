@@ -144,7 +144,7 @@ except subprocess.TimeoutExpired:
   fi
 }
 
-# File names, process names and exec results.
+# File names, process names, exec results and a write size.
 run_case names 7 <<'EOF'
 # A background job: its child opens /dev/null before it has ever touched the
 # page that holds the string, which is where a read at syscall entry fails.
@@ -167,6 +167,9 @@ perl -e '$0 = "x file=/etc/x"; open(my $f, "<", "by-file-name.txt");'
 # Names that are not UTF-8: Latin-1, and a character cut by the path limit.
 perl -e 'open(my $f, "<", "caf\xe9.txt");'
 perl -e 'open(my $f, "<", ("a" x 62) . "\xc3\xa9tail");'
+# A write that asks for more than 32 bits can count. /dev/null takes what the
+# kernel allows in one call and never reads the buffer.
+perl -e 'my $write = `uname -m` =~ /x86_64/ ? 1 : 64; open(my $null, ">", "/dev/null"); my $byte = "x"; syscall($write, fileno($null), $byte, 5 * 2**30);'
 : > names-complete.txt
 exit 7
 EOF

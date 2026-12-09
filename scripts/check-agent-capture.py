@@ -158,6 +158,10 @@ if case == "names":
         # character. From 0.18 it marks the cut with "..".
         require(cut["file"] in ("a" * 62 + "\ufffd", "a" * 62 + "\ufffd.."), f"unexpected cut: {cut}")
         require(totals["truncated_paths"] >= 1, "a cut path must be counted in truncated_paths")
+    # A size is a 64-bit number. This write asked for 5 GiB, and the record
+    # holds what was asked, not its low 32 bits.
+    large = only([r for r in events if r["kind"] == "write" and r["bytes"] >= 1 << 31], "a write of 5 GiB")
+    require(large["bytes"] == 5 << 30 and large["comm"] == "perl", f"a write size above 32 bits: {large}")
     require(succeeded(only([r for r in opens if r["file"] == "names-complete.txt"], "the workload's last open")),
             "the workload must run to its end")
 elif case == "threads":

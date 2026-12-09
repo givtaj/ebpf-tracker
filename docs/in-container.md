@@ -390,6 +390,8 @@ with it has these defects, and nothing in the file says so:
 - A program started with `exec` from a thread other than the main thread is
   not traced. Launchers written in Go usually start their command that way.
 - An `execve` record names the calling program, without a path or a result.
+- A write that asks for 2 GiB or more is recorded with a wrong size or without
+  one, because the probe printed only the low 32 bits of the size.
 - The first open in a newly forked child can be recorded with an empty path.
   Background jobs of a shell are a common case.
 - A newline in a path ends its record early. The rest of the path is read as

@@ -325,14 +325,9 @@ pub fn parse_agent_event(data: &[u8]) -> Option<AgentEvent<'_>> {
         let (key, value) = token.split_once('=')?;
         let duplicate = match key {
             "pid" => pid.replace(value.parse::<u32>().ok()?).is_some(),
-            // The probe prints the requested size as a signed number, so a
-            // size above i64::MAX arrives negative. Keep its unsigned value.
-            "bytes" => bytes
-                .replace(match value.parse::<u64>() {
-                    Ok(size) => size,
-                    Err(_) => value.parse::<i64>().ok()? as u64,
-                })
-                .is_some(),
+            // The requested size, which the probe prints as the unsigned
+            // 64-bit number it is.
+            "bytes" => bytes.replace(value.parse::<u64>().ok()?).is_some(),
             // A descriptor is a C int; any wider rendering wraps to one.
             "fd" => fd.replace(value.parse::<i64>().ok()? as i32).is_some(),
             "return_value" => return_value.replace(value.parse::<i64>().ok()?).is_some(),
@@ -670,11 +665,15 @@ mod tests {
 
     #[test]
     fn agent_numbers_keep_their_meaning_at_the_edges() {
-        // write(fd, buf, (size_t)-1) is printed as -1 by the probe.
-        let write = parse_agent_event(&agent_line("write pid=7 bytes=-1", b"api", b""))
-            .unwrap()
-            .event;
+        // A requested size is a size_t: write(fd, buf, (size_t)-1) is valid
+        // to ask for, and no size is negative.
+        let write = agent_line("write pid=7 bytes=18446744073709551615", b"api", b"");
+        let write = parse_agent_event(&write).unwrap().event;
         assert_eq!(write.bytes, Some(u64::MAX));
+        let write = agent_line("write pid=7 bytes=5368709120", b"api", b"");
+        let write = parse_agent_event(&write).unwrap().event;
+        assert_eq!(write.bytes, Some(5 << 30));
+        assert!(parse_agent_event(&agent_line("write pid=7 bytes=-1", b"api", b"")).is_none());
         let connect = parse_agent_event(&agent_line("connect pid=7 fd=-1", b"api", b""))
             .unwrap()
             .event;

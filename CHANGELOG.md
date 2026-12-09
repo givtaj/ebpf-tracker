@@ -8,6 +8,7 @@ This file tracks notable repo changes in progress on this branch.
 
 - In-container agent: record opens made with `open`, `openat2` and `creat` as well as `openat`, read each path when the syscall returns so it is no longer empty in a newly forked child, and keep tracing a program started by `exec` from a thread other than the main thread.
 - In-container agent: a file or process name that is not valid UTF-8 no longer stops the collector and the traced application. bpftrace now runs with `-f json` and its output is read as bytes, so a newline or `key=value` text in a name can no longer split or alter a record.
+- A `write` record keeps the size the program asked for when that is 2 GiB or more, in the in-container agent and in run mode. The probes printed the size with `%d`, for which bpftrace uses only the low 32 bits of a value, so such a size was recorded wrong or left out.
 
 ### Changed
 
@@ -21,7 +22,7 @@ This file tracks notable repo changes in progress on this branch.
 
 ### Verification
 
-- Add `scripts/test-agent-capture.sh` to the in-container acceptance: five traced workloads cover the open family, exec results, hostile and undecodable names, concurrent threads, an exec from a thread, an event burst with and without enough buffer, and a full task table.
+- Add `scripts/test-agent-capture.sh` to the in-container acceptance: five traced workloads cover the open family, exec results, hostile and undecodable names, a write size above 32 bits, concurrent threads, an exec from a thread, an event burst with and without enough buffer, and a full task table.
 - In-container agent: randomized reader tests build names from the bytes that frame a message or a field, pass them through bpftrace's JSON escaping for a signed and an unsigned `char`, and require every record back unchanged. Damaged collector output must be counted and skipped without stopping the reader.
 
 ## v0.2.0-alpha.5 - 2026-12-01

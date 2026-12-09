@@ -989,11 +989,9 @@ mod tests {
                         record["errno"] = errno.into();
                     }
                     2 => {
-                        // The probe prints the size as a signed number.
+                        // Any size a program can ask for, up to 64 bits.
                         let bytes = random.next() >> random.below(64);
-                        text.extend_from_slice(
-                            format!("write pid={pid} bytes={}", bytes as i64).as_bytes(),
-                        );
+                        text.extend_from_slice(format!("write pid={pid} bytes={bytes}").as_bytes());
                         record["kind"] = "write".into();
                         record["bytes"] = bytes.into();
                     }
