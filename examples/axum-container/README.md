@@ -84,5 +84,30 @@ kill only the test agent's own collector to require capture failure and workload
 shutdown. Captures and logs are retained for each case, and the test checks that
 the application process no longer exists.
 
+`scripts/test-agent-capture.sh` then traces five small workloads that a tracer
+can get wrong, with the same image. It checks every record and the closing
+totals of each capture:
+
+- `names` uses each syscall of the open family, a missing program, a `PATH`
+  search and a shell background job. It opens paths and sets process names
+  that contain a newline, spaces, `key=value` text and bytes that are not
+  UTF-8.
+- `threads` lets eight threads alternate opens that succeed and fail, then
+  replaces the process from a thread that is not its main thread. The image
+  carries a small `thread-cases` helper for this.
+- `burst` makes 300,000 one-byte writes in a row. `burst-small-buffer` repeats
+  that with a 32 KiB output buffer and requires the loss to be reported.
+- `tasks` starts more children than a deliberately small task table holds and
+  requires the untracked ones to be counted.
+
+`capture/summary.json` records what each case measured. To run the same cases
+against a locally built agent without Docker, as root on a Linux host:
+
+```bash
+cargo build --release -p ebpf-tracker-agent
+sudo bash scripts/test-agent-capture.sh \
+  --agent target/release/ebpf-tracker-agent --output-dir target/agent-capture
+```
+
 The fixture uses its own Cargo workspace and committed lockfile. It does not
 depend on Roots source, data, or running services.

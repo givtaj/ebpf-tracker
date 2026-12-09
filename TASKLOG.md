@@ -12,6 +12,10 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ## Active
 
+### Capture trust
+
+- 2026-12-09 | Task: Make in-container capture gaps visible and fix what the agent probe misreads (review next steps 1 and 2: lost events, undecodable names, thread exec, the open family, empty paths, forgeable lines, full task table) | Owner: Claude Code | Status: implemented; draft pull request open. Workspace tests pass. On Linux 6.18 x86_64 with bpftrace 0.20.2 the five capture-accuracy cases, the three lifecycle stop cases, the Axum/PostgreSQL fixture run without Docker and offline replay of its capture pass. Bookworm's bpftrace 0.17, arm64 and the Docker fixture are verified only by the pull request's `in-container-alpha` jobs. | Output: rewritten agent probe, `-f json` collector reader, eight closing totals per capture, `scripts/test-agent-capture.sh`, capture limits in `docs/in-container.md` and `docs/alpha-scope.md`
+
 ### Alpha.5 release
 
 - 2026-12-01 | Task: Publish the onboarding changes as alpha.5 and verify the downloaded CLI's bundled replay outside a checkout | Owner: Codex with release documentation and installed-binary verification reviewers | Status: completed. Exact-tag workflow and native gates passed. Both public CLI archives replayed the embedded example with fresh caches and zero Docker calls. | Output: v0.2.0-alpha.5 and `docs/alpha-validation.md`

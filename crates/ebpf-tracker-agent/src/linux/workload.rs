@@ -98,6 +98,11 @@ fn run() -> Result<i32, String> {
             command.env_remove(name);
         }
     }
+    // Neither do the collector settings the agent added for this run. A value
+    // the operator set is part of the ordinary environment and stays.
+    for name in &config.collector_env {
+        command.env_remove(name);
+    }
     let (setup_read, setup_write) = setup_error_pipe()
         .map_err(|error| format!("cannot prepare privilege-drop status: {error}"))?;
     let setup_fd = setup_write.as_raw_fd();

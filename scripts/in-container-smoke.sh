@@ -14,7 +14,7 @@ Usage: bash scripts/in-container-smoke.sh --package <runtime.deb> [--output-dir 
 
 Installs the actual package in an isolated Bookworm Axum app container and
 checks HTTP/PostgreSQL activity, missing-file diagnosis, tracing, app privilege
-drop, shutdown, exit status and scope. Requires a trusted Linux Docker host with privileged and
+drop, shutdown, exit status, scope and capture accuracy. Requires a trusted Linux Docker host with privileged and
 host-PID containers. No existing workloads or Docker cache are removed.
 Evidence is retained; --deb is an alias for --package.
 EOF
@@ -202,5 +202,6 @@ cases = dict(line.split() for line in (root / "negative-cases.txt").read_text().
 (root / "negative-cases.json").write_text(json.dumps({key: int(value) for key, value in cases.items()}) + "\n")
 PY
 bash "${script_dir}/test-agent-lifecycle.sh" --image "${FIXTURE_IMAGE}" --output-dir "${output_dir}/lifecycle"
+bash "${script_dir}/test-agent-capture.sh" --image "${FIXTURE_IMAGE}" --output-dir "${output_dir}/capture"
 python3 "${fixture_dir}/validate.py" "${output_dir}"
-printf 'in-container smoke: PASS: real package, Axum/PostgreSQL, missing-file diagnosis, trace isolation, privilege drop and lifecycle\n'
+printf 'in-container smoke: PASS: real package, Axum/PostgreSQL, missing-file diagnosis, trace isolation, privilege drop, lifecycle and capture accuracy\n'
