@@ -23,9 +23,9 @@ Usage: bash scripts/test-agent-capture.sh --image <installed-fixture-image> --ou
 Checks what the agent records for: the open syscall family, exec results,
 background jobs, names that break a line format or are not UTF-8, an exec from
 a thread, concurrent threads, socket sends and connect addresses, a burst that
-overflows the output buffer, a full task table, and an agent whose error
-output nobody reads. With --agent the thread cases need rustc or
---thread-cases.
+overflows the output buffer, a full task table, an agent whose error output
+nobody reads, and an application that uses the terminal the agent was started
+on. With --agent the thread cases need rustc or --thread-cases.
 EOF
 }
 while [[ $# -gt 0 ]]; do
@@ -135,21 +135,61 @@ stall_agent() {
   signal_agent "${case_dir}" CONT
 }
 
+# The state letter of a process, as in ps: T while it is stopped.
+process_state() { sed 's/.*) //; s/ .*//' "/proc/$1/stat" 2>/dev/null || true; }
+
+# resume_agent <case directory>
+# For the case on a terminal. Once Ctrl-Z has been typed there, the
+# application's shell and the reader it waits for must both be stopped. The
+# agent is then sent a continue, which is all that can be done from outside a
+# container, and that has to let both of them go on.
+resume_agent() {
+  local case_dir="$1" data="$1/data" tries=0 states=""
+  until [[ -e "${case_dir}/stop-typed" ]]; do
+    [[ ! -e "${case_dir}/finished" ]] || return 1
+    sleep 0.05
+  done
+  while [[ "${tries}" -lt 200 ]]; do
+    states="$(process_state "$(cat "${data}/app.pid")") $(process_state "$(cat "${data}/reader.pid")")"
+    [[ "${states}" != "T T" ]] || break
+    tries=$((tries + 1))
+    sleep 0.05
+  done
+  printf '%s\n' "${states}" >"${case_dir}/paused.txt"
+  signal_agent "${case_dir}" CONT || return 1
+  : >"${case_dir}/continued"
+  [[ "${states}" == "T T" ]]
+}
+
 # Starts the program in its arguments with an error output that nobody reads:
 # the write end of a pipe whose read end is already closed. The program keeps
 # the process ID, and every write to that output fails at once.
 unread_stderr='pipe(my $read, my $write) or die; close($read); open(STDERR, ">&", $write) or die; exec { $ARGV[0] } @ARGV; exit 126;'
 
-# [stall=yes] [unread=yes] run_case <name> <expected exit> [NAME=value ...]
+# show_agent_output <name> <case directory>
+# What the agent printed, for a case that failed. On a terminal that is part
+# of what the terminal showed.
+show_agent_output() {
+  printf -- '--- %s agent stderr ---\n' "$1" >&2
+  tail -n 40 "$2/stderr.log" >&2
+  if [[ -n "${terminal:-}" ]]; then
+    printf -- '--- %s terminal ---\n' "$1" >&2
+    tail -n 40 "$2/stdout.log" >&2
+  fi
+}
+
+# [stall=yes] [unread=yes] [terminal=yes] run_case <name> <expected exit> [NAME=value ...]
 # The workload is read from stdin. It runs as the application, from its own
 # directory, so it can use relative paths that stay short on every host.
 # With stall=yes the agent is stopped while the workload makes its burst.
 # With unread=yes the agent starts with an error output that nobody reads.
+# With terminal=yes the agent starts on a terminal, where
+# run-agent-on-terminal.py types, and stdout.log is what that terminal showed.
 run_case() {
-  local name="$1" expected="$2" actual stalling="" stalled=0
+  local name="$1" expected="$2" actual helper="" helped=0
   shift 2
   local case_dir="${output_dir}/${name}" assignment
-  local -a invocation
+  local -a invocation launcher
   mkdir -p "${case_dir}/data" "${case_dir}/traces"
   chmod 0755 "${case_dir}"
   chmod 0777 "${case_dir}/data" "${case_dir}/traces"
@@ -157,6 +197,7 @@ run_case() {
   if [[ -n "${image}" ]]; then
     active_container="${prefix}-${name}"
     invocation=(docker run --rm --name "${active_container}" --privileged --pid host)
+    if [[ -n "${terminal:-}" ]]; then invocation+=(--interactive --tty); fi
     for assignment in "$@"; do invocation+=(--env "${assignment}"); done
     invocation+=(--mount "type=bind,src=${case_dir}/data,dst=/data"
       --mount "type=bind,src=${case_dir}/traces,dst=/traces")
@@ -174,11 +215,17 @@ run_case() {
   fi
   if [[ -n "${stall:-}" ]]; then
     stall_agent "${case_dir}" &
-    stalling=$!
+    helper=$!
+  elif [[ -n "${terminal:-}" ]]; then
+    resume_agent "${case_dir}" &
+    helper=$!
   fi
   # The process started here is the agent itself when there is no container,
   # so its ID is kept for signal_agent.
-  if python3 -c 'import pathlib, subprocess, sys
+  if [[ -n "${terminal:-}" ]]; then
+    launcher=(python3 "${script_dir}/run-agent-on-terminal.py" "${case_dir}")
+  else
+    launcher=(python3 -c 'import pathlib, subprocess, sys
 process = subprocess.Popen(sys.argv[2:])
 pathlib.Path(sys.argv[1]).write_text(str(process.pid))
 try:
@@ -187,14 +234,19 @@ except subprocess.TimeoutExpired:
     process.kill()
     process.wait()
     print("agent capture: case exceeded 180 seconds", file=sys.stderr)
-    sys.exit(124)' "${case_dir}/agent.pid" "${invocation[@]}" </dev/null >"${case_dir}/stdout.log" 2>"${case_dir}/stderr.log"; then actual=0; else actual=$?; fi
+    sys.exit(124)' "${case_dir}/agent.pid")
+  fi
+  if "${launcher[@]}" "${invocation[@]}" </dev/null >"${case_dir}/stdout.log" 2>"${case_dir}/stderr.log"; then actual=0; else actual=$?; fi
   : >"${case_dir}/finished"
-  if [[ -n "${stalling}" ]]; then wait "${stalling}" || stalled=$?; fi
+  if [[ -n "${helper}" ]]; then wait "${helper}" || helped=$?; fi
   if [[ -n "${active_container}" ]]; then docker rm -f "${active_container}" >/dev/null 2>&1 || true; active_container=""; fi
   # The agent's exit status is the application's, whatever the capture missed.
-  [[ "${actual}" -eq "${expected}" ]] || { cat "${case_dir}/stderr.log" >&2; fail "${name}: expected exit ${expected}, got ${actual}"; }
-  [[ "${stalled}" -eq 0 ]] || fail "${name}: the agent was not stopped during the burst"
-  python3 "${script_dir}/check-agent-capture.py" "${case_dir}" "${actual}" || { printf -- '--- %s agent stderr ---\n' "${name}" >&2; tail -n 40 "${case_dir}/stderr.log" >&2; exit 1; }
+  [[ "${actual}" -eq "${expected}" ]] || { show_agent_output "${name}" "${case_dir}"; fail "${name}: expected exit ${expected}, got ${actual}"; }
+  if [[ "${helped}" -ne 0 ]]; then
+    [[ -z "${stall:-}" ]] || fail "${name}: the agent was not stopped during the burst"
+    fail "${name}: Ctrl-Z did not pause the application's shell and its reader"
+  fi
+  python3 "${script_dir}/check-agent-capture.py" "${case_dir}" "${actual}" || { show_agent_output "${name}" "${case_dir}"; exit 1; }
   # A burst capture runs to tens of megabytes. Its two ends are kept as evidence.
   if [[ "$(wc -l <"${case_dir}/traces/events.jsonl")" -gt 5000 ]]; then
     { head -n 200 "${case_dir}/traces/events.jsonl"; tail -n 200 "${case_dir}/traces/events.jsonl"; } >"${case_dir}/traces/events-sample.jsonl"
@@ -372,6 +424,29 @@ children=0
 while [ "${children}" -lt 100 ]; do sleep 2 & children=$((children + 1)); done
 wait
 exit 6
+EOF
+
+# The agent was started on a terminal, as under `docker run --interactive
+# --tty`, and run-agent-on-terminal.py plays the person at its keyboard. A
+# terminal sends what is typed to one process group and lets only that group
+# read: the one in front. Without the agent that is the application, so it
+# has to be with it. Fields 5 and 8 of a stat line are a process's own group
+# and the group in front of its terminal.
+terminal=yes run_case terminal 8 <<'EOF'
+set -- $(sed 's/.*) //' "/proc/$$/stat")
+echo "$3 $6" > front.txt
+[ "$3" = "$6" ] || { echo 'the application is not in front of its terminal' >&2; exit 91; }
+echo terminal-ready-1
+IFS= read -r first || exit 92
+printf '%s\n' "${first}" > first.txt
+# Its output and its terminal, opened again by name. A server that is told to
+# log to /dev/stdout does that, and it is refused while they are root's.
+echo by-name-output > /dev/stdout || exit 93
+echo by-name-terminal > /dev/tty || exit 94
+# A stop typed on the terminal, Ctrl-Z, pauses this shell and the reader it
+# waits for. The test then sends the agent a continue, and both must go on.
+/bin/sh -c 'echo "$$" > reader.pid; echo terminal-ready-2 >&2; exec head -n 1' > second.txt || exit 95
+exit 8
 EOF
 
 python3 - "${output_dir}" <<'PY'

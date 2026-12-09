@@ -78,15 +78,26 @@ existing capture or start its workload. An unrelated container
 generates concurrent activity; Linux hosts additionally run a host noise
 process. Neither may appear in the workload trace.
 
+The fixture also checks that the agent leaves the application its identity.
+The image puts the application's account in a second group and makes one file
+readable only through it, and Compose adds a third group from outside. The
+API must report all three groups and its own `HOME`, and must read that file;
+the capture must show that open as a success. It must also open `/dev/stderr`
+again by name, which Docker created as root, and run with the limit on locked
+memory that Compose sets, which bpftrace lifts for itself.
+
 Additional real-collector checks send SIGINT to an application with a handler,
 verify a TERM-ignoring application is killed after its configured deadline, and
 kill only the test agent's own collector to require capture failure and workload
-shutdown. Captures and logs are retained for each case, and the test checks that
-the application process no longer exists.
+shutdown. Another sends SIGHUP and SIGUSR1 through the agent: the application
+must receive each one and the agent must keep running until SIGTERM. Captures
+and logs are retained for each case, and the test checks that the application
+process no longer exists. Two runs with `--output-dir` in one directory must
+each leave a complete capture under its own name.
 
-`scripts/test-agent-capture.sh` then traces seven small workloads that a tracer
-can get wrong, with the same image. It checks every record and the closing
-totals of each capture:
+`scripts/test-agent-capture.sh` then traces eight small workloads that a
+tracer or a launcher can get wrong, with the same image. It checks every
+record and the closing totals of each capture:
 
 - `names` uses each syscall of the open family, a missing program, a `PATH`
   search and a shell background job. It opens paths and sets process names
@@ -109,6 +120,12 @@ totals of each capture:
 - `stderr-gone` does the same with an agent whose error output nobody reads,
   so that no line the agent prints can be written. It requires the
   application's exit status and a complete capture all the same.
+- `terminal` starts the agent on a terminal, as `docker run --interactive
+  --tty` does, and `scripts/run-agent-on-terminal.py` types there. The
+  application must be the job in front of that terminal, read a typed line,
+  and open its output and the terminal again by name. Ctrl-Z must then pause
+  its shell and the reader that shell waits for, and a continue sent to the
+  agent must let both go on.
 
 `capture/summary.json` records what each case measured, and
 `capture/host.json` the bpftrace release, CPU count and kernel it ran on. To

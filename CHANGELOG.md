@@ -4,8 +4,17 @@ This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
 
+### Added
+
+- In-container agent: `--output-dir <directory>` writes each run's capture to a new `events-<UTC start time>-<agent PID>.jsonl` in that directory and prints its name, so a service that restarts no longer fails on the capture of its previous run.
+
 ### Fixed
 
+- In-container agent: the application keeps the groups of its account and the groups added to the container from outside (Docker `group_add`, Kubernetes `supplementalGroups` and `fsGroup`), and gets its own `HOME`. `USER` and `LOGNAME` are corrected where they name root. Before, it ran with its primary group alone and root's `HOME`, so a file it reads through a group failed with `EACCES` and the capture recorded that as the application's failure.
+- In-container agent: every signal that can be caught, other than the stop requests `SIGTERM` and `SIGINT`, is passed on to the application's main process: `SIGHUP`, `SIGQUIT`, `SIGUSR1`, `SIGUSR2`, `SIGWINCH`, `SIGTSTP`, `SIGCONT`, the timer signals, `SIGIO`, `SIGURG`, `SIGPWR` and the real-time signals. Only the signals the kernel raises about the receiving process itself stay with the agent. A signal that was already ignored when the agent started, as `SIGHUP` is under `nohup`, stays ignored for the application. Before, none of them reached the application, and most ended the agent at once, which cut the capture short and left the application without an orderly shutdown.
+- In-container agent: the application can open its standard output and error again by name. Docker creates a container's standard streams as root and hands them to the user it starts the container as, which for the agent is root. The agent now hands them on to the application user where they are a pipe or a terminal that belongs to root, and gives them back when it ends. Before, `/dev/stdout`, `/dev/stderr` and `/proc/self/fd/2` were refused with `EACCES`: nginx with its logs linked to those names, as in its images, did not start.
+- In-container agent: on a terminal (`docker run --tty`, `tty: true` in Compose) the application is the job in front of it while it runs. Before, the kernel stopped the application at its first read of the terminal, or when it changed the terminal's settings, and it stayed stopped. What is typed as a signal now goes to the application's process group. A continue sent to the agent reaches every process of that group, because Ctrl-Z pauses all of them.
+- In-container agent: the application runs with the resource limits its container was given. bpftrace 0.17 to 0.21, Bookworm's release included, lift their own limit on locked memory before they start the application, which inherited that and could lock memory that Docker's `ulimits` would have refused. The agent now puts back the limits it was started with.
 - In-container agent: record opens made with `open`, `openat2` and `creat` as well as `openat`, read each path when the syscall returns so it is no longer empty in a newly forked child, and keep tracing a program started by `exec` from a thread other than the main thread.
 - In-container agent: a file or process name that is not valid UTF-8 no longer stops the collector and the traced application. bpftrace now runs with `-f json` and its output is read as bytes, so a newline or `key=value` text in a name can no longer split or alter a record.
 - In-container agent: a program started by `exec` from a thread stays traced when the task table is full. The probe took a table entry for the process before it gave up the thread's old one, so another task could take the only free entry first. A process that still finds no entry is counted in `untracked_tasks`.
@@ -29,9 +38,10 @@ This file tracks notable repo changes in progress on this branch.
 
 ### Verification
 
-- Add `scripts/test-agent-capture.sh` to the in-container acceptance: seven traced workloads cover the open family, exec results, hostile and undecodable names, a 5 GiB write that the kernel takes only part of, concurrent threads, an exec from a thread, every call that sends bytes, connects to IPv4, IPv6, Unix and other addresses, an event burst, the same burst while nothing reads it, a full task table, and an agent whose error output nobody reads.
+- Add `scripts/test-agent-capture.sh` to the in-container acceptance: eight traced workloads cover the open family, exec results, hostile and undecodable names, a 5 GiB write that the kernel takes only part of, concurrent threads, an exec from a thread, every call that sends bytes, connects to IPv4, IPv6, Unix and other addresses, an event burst, the same burst while nothing reads it, a full task table, an agent whose error output nobody reads, and an application on a terminal that reads a typed line, opens its output again by name and is paused with Ctrl-Z.
 - The Axum fixture's acceptance requires the connect to PostgreSQL with its address, and bytes sent on that socket.
 - In-container agent: randomized reader tests build names from the bytes that frame a message or a field, pass them through bpftrace's JSON escaping for a signed and an unsigned `char`, and require every record back unchanged. Damaged collector output must be counted and skipped without stopping the reader.
+- The Axum fixture now proves the application's identity: its account is in a second group, Compose adds a third, and the API must report all three, its own `HOME`, and a successful read of a file that only the second group may read. The lifecycle test sends `SIGHUP` and `SIGUSR1` through the agent, and two runs with `--output-dir` must each leave a complete capture. The API must also open `/dev/stderr` again by name, and run with the limit on locked memory that Compose sets.
 
 ## v0.2.0-alpha.5 - 2026-12-01
 

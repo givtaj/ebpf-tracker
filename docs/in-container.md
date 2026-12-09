@@ -118,15 +118,56 @@ Create that user as before; the agent does not create accounts. Its UID must
 be nonzero. The collector runs as root, while the application has its UID/GID,
 groups, capabilities, and `no_new_privs` set by the launcher. The application
 keeps its working directory, arguments, ordinary environment, and stdout/stderr;
-internal `EBPF_TRACKER_` control variables are removed. Set `HOME` explicitly
-to the application home if it relies on that value: changing Docker's default
-user can change Docker-provided environment defaults.
+internal `EBPF_TRACKER_` control variables are removed.
 
-The launcher gives the application its primary group only. Supplementary
-groups from `/etc/group` and from Docker's `group_add` are dropped, so a file
-that the user normally reads through such a group fails with `EACCES` under
-the agent, and the capture records that failure. `HOME`, `USER` and `LOGNAME`
-keep the values of the container's root user unless you set them.
+The application runs with the identity it would have if the container
+started as its user:
+
+- **Groups.** It gets the groups of its account: the primary group and every
+  group in `/etc/group` that lists the user. It also keeps the groups that
+  were added to the container from outside, which are Docker's `group_add`
+  and Kubernetes `supplementalGroups` and `fsGroup`. The agent holds those
+  itself, because the container starts as root, and passes on every group
+  that root's own entry in `/etc/group` does not explain. Root's own groups
+  stay with the agent, so a group that root also belongs to in the image,
+  group 0 included, is not passed on from outside: add the application user
+  to it in the image instead.
+- **`HOME`.** Docker sets `HOME` for the user it starts, which is now root.
+  The agent replaces a `HOME` that is missing or is root's home directory
+  with the application user's home directory from `/etc/passwd`. Any other
+  value was set by you and stays.
+- **`USER` and `LOGNAME`.** Docker does not set them. Where they are set and
+  name root, the agent changes them to the application user's name.
+- **Standard input, output and error.** Docker creates them outside the
+  container, as root, and hands them to the user it starts the container as.
+  That user is now root, so the agent hands them on to the application user
+  where they are a pipe or a terminal that belongs to root. The application
+  can then open `/dev/stdout`, `/dev/stderr` or `/proc/self/fd/2` again by
+  name, which is how the nginx and PHP-FPM images are told to log, and
+  `/dev/tty` on a terminal. A file that you sent the agent's output to keeps
+  its owner. When the agent ends, it gives the streams back to root.
+- **The terminal.** With a terminal (`docker run --tty`, or `tty: true` in
+  Compose) the application is the job in front of it, as it would be without
+  the agent. It can read what is typed and change the terminal's settings,
+  and what is typed as a signal goes to it. The signals are described below.
+- **Resource limits.** It runs with the limits its container was given,
+  Docker's `ulimits` among them. bpftrace 0.17 to 0.21, Bookworm's release
+  included, lift their own limit on locked memory before they start the
+  application, so the agent puts back the limits it was started with.
+
+Four things stay different from a container that starts as the application
+user, and a capture shows the application under them:
+
+- The application is not process 1 of the container. A signal that it has no
+  handler for has its default action, where process 1 would ignore it.
+  `docker run --init` changes the same thing.
+- With `pid: host` it sees the host's processes and their IDs.
+- It cannot gain privileges. `no_new_privs` is set and its capability
+  bounding set is empty, so a setuid program such as `sudo` or `su`, and a
+  program with file capabilities, run without them.
+- Docker's default seccomp and AppArmor profiles do not apply in a
+  privileged container, so a system call that they would refuse the
+  application is not refused.
 
 The image's default user is now root. Consequently Docker healthchecks and
 `docker exec` commands also default to root; use `docker exec --user roots ...`
@@ -185,10 +226,52 @@ container stops the application, forwards its shutdown signal, allows bounded
 draining, and flushes the trace. This is not attachment to an already-running
 container. Adding the agent requires rebuilding and recreating the service.
 
-Use a fresh output location for each test session. The agent refuses to replace
-an existing output file, so restarting a container with the same capture path
-requires archiving that capture first or choosing another directory. Traces contain file paths
-and process metadata; choose artifact access and retention accordingly.
+Only `SIGTERM` and `SIGINT` start a stop. Every other signal that can be
+caught goes to the application's main process, as it would without the agent,
+and the agent keeps running. That covers `SIGHUP`, `SIGQUIT`, `SIGUSR1`,
+`SIGUSR2`, `SIGWINCH`, `SIGTSTP`, `SIGCONT`, the timer signals, `SIGIO`,
+`SIGURG`, `SIGPWR` and the real-time signals. So `docker kill --signal HUP`
+still reloads the application. If the image sets a `STOPSIGNAL` other than
+`SIGTERM` or `SIGINT`, the application receives it and the capture is
+complete when the application then exits by itself within the grace period.
+
+The agent passes on what has arrived about every 20 ms: each signal once,
+however often it came in that time, and the lowest number first, which is the
+order the kernel gives signals that wait together. A pause (`SIGTSTP`) and a
+continue (`SIGCONT`) take each other back while they wait, as they do in the
+kernel, so the one sent last decides. The application sees the agent as the
+sender, and a value sent along with a real-time signal is not carried over. A
+signal that was already ignored when the agent started, as `SIGHUP` is under
+`nohup`, is ignored by the application too, unless the application handles it.
+
+The signals that the kernel raises about the process that caused them stay
+with the agent, because there they are about the agent: the fault signals,
+`SIGABRT`, `SIGPIPE`, `SIGXCPU`, `SIGXFSZ`, `SIGTTIN`, `SIGTTOU` and
+`SIGCHLD`.
+
+On a terminal, what is typed as a signal goes to the application's process
+group and not to the agent, as it would without the agent. Ctrl-C is then
+the application's to handle: an application that ends on it ends the run,
+and the agent returns its status with a complete capture. Ctrl-Z pauses
+every process of that group. The agent keeps running and does not pause
+with them, so a shell that started it by hand does not get its prompt back.
+A continue sent to the agent, `docker kill --signal CONT`, lets all of them
+go on. When the application has ended, the agent takes the terminal back.
+
+With `--output`, the agent refuses to replace an existing file, so a second
+start with the same path fails before the application runs. For a service
+that may restart, pass a directory instead:
+
+```dockerfile
+ENTRYPOINT ["ebpf-tracker-agent", "--app-user", "roots", \
+            "--output-dir", "/traces", "--"]
+```
+
+Each run then writes a new file there, named
+`events-<UTC start time>-<agent PID>.jsonl`, for example
+`events-20261209T222801Z-4321.jsonl`, and prints the name to the container's
+stderr. The directory must exist. Traces contain file paths and process
+metadata; choose artifact access and retention accordingly.
 
 ## CI integration
 
@@ -438,8 +521,6 @@ front of a service that has to stay up.
 - **Time and order.** `timestamp_unix_ms` is the time at which the agent read
   the event, not the time of the syscall. It runs late under load. With one
   buffer per CPU, records from different CPUs can be written out of order.
-- **Identity.** The application runs without its supplementary groups, as
-  described under [Add it to the application image](#add-it-to-the-application-image).
 
 ## Known defects in the published alpha.5 package
 
@@ -474,6 +555,25 @@ with it has these defects, and nothing in the file says so:
 - Once 4,096 tasks are alive, further children are not traced.
 - When the trace volume fills up, the capture can end in half a record, and
   `ebpf-tracker-otel` refuses a file with a line that it cannot read.
+- The application loses its supplementary groups, including those from
+  Docker's `group_add`, and sees root's `HOME`. A file it normally reads
+  through a group fails with `EACCES`, and the capture records that failure
+  as the application's own.
+- The application cannot open its standard output or error again by name.
+  They still belong to root, so `/dev/stdout`, `/dev/stderr` and
+  `/proc/self/fd/2` are refused with `EACCES`. nginx with its logs linked to
+  those names, as in its images, does not start.
+- On a terminal the application is not the job in front of it. The kernel
+  stops it at its first read of the terminal, or when it changes the
+  terminal's settings, and it stays stopped. What is typed as a signal goes
+  to the agent.
+- The application inherits bpftrace's limit on locked memory, which Bookworm's
+  bpftrace lifts altogether. It can then lock memory that its container's
+  `ulimits` would refuse.
+- Only `SIGTERM` and `SIGINT` are handled. No other signal reaches the
+  application. One whose default action is to terminate, such as `SIGHUP` or
+  `SIGUSR1`, ends the agent at once: the capture stops without its closing
+  totals, and the application gets no orderly shutdown.
 
 The alpha.5 agent also ends with status 101, without starting the
 application, when the program that read its stderr has gone.

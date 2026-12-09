@@ -121,9 +121,8 @@ state how many events it is missing. The capture guide describes
 [the totals](./in-container.md#check-that-a-capture-is-complete),
 [the limits that remain](./in-container.md#what-a-capture-leaves-out) and
 [the alpha.5 defects](./in-container.md#known-defects-in-the-published-alpha5-package).
-Two limits remain on `main` that change what the application itself sees: it
-runs without its supplementary groups, and with the root user's `HOME`, `USER`
-and `LOGNAME` unless they are set.
+On `main` the application also keeps the groups, `HOME`, `USER` and `LOGNAME`
+of its own account, and receives the signals that are not a stop request.
 
 Do not market this alpha as complete network visibility, request tracing,
 latency profiling, production monitoring, or a least-privilege integration.

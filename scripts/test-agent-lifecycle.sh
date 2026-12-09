@@ -50,6 +50,7 @@ run_case() {
     ignore-term) printf "trap '' TERM\n" >"${active_dir}/data/workload.sh" ;;
     sigint) printf "trap 'printf received-INT > /data/signal-marker; exit 0' INT\n" >"${active_dir}/data/workload.sh" ;;
     collector-failure) printf "trap 'printf received-TERM > /data/signal-marker; exit 0' TERM\n" >"${active_dir}/data/workload.sh" ;;
+    operator-signals) printf "trap 'printf HUP, >> /data/signal-marker' HUP\ntrap 'printf USR1, >> /data/signal-marker' USR1\ntrap 'printf TERM >> /data/signal-marker; exit 0' TERM\n" >"${active_dir}/data/workload.sh" ;;
   esac
   cat >>"${active_dir}/data/workload.sh" <<'EOF'
 cat /proc/$$/stat > /data/app.stat
@@ -70,6 +71,19 @@ EOF
   [[ "${ready}" -eq 1 ]] || fail "${name}: app readiness exceeded 20 seconds"
   app_pid="$(cat "${active_dir}/data/app.pid")"
   agent_pid="$(docker inspect --format '{{.State.Pid}}' "${active_container}")"
+  if [[ "${name}" == operator-signals ]]; then
+    # A signal that asks for something other than a stop belongs to the
+    # application. The agent hands it on and keeps running.
+    for forwarded in HUP USR1; do
+      docker kill --signal "${forwarded}" "${active_container}" >/dev/null
+      for attempt in $(seq 1 50); do
+        if grep -q "${forwarded}," "${active_dir}/data/signal-marker" 2>/dev/null; then break; fi
+        sleep 0.1
+      done
+      grep -q "${forwarded}," "${active_dir}/data/signal-marker" 2>/dev/null || { collect_logs; cat "${active_dir}/stderr.log" >&2; fail "SIG${forwarded} did not reach the application"; }
+      [[ "$(docker inspect --format '{{.State.Running}}' "${active_container}")" == true ]] || { collect_logs; cat "${active_dir}/stderr.log" >&2; fail "SIG${forwarded} stopped the agent"; }
+    done
+  fi
   started="$(python3 -c 'import time; print(time.monotonic())')"
   if [[ "${name}" == collector-failure ]]; then
     # Target only bpftrace directly parented by this test's inspected agent.
@@ -108,6 +122,7 @@ PY
   case "${name}" in
     sigint) [[ "$(cat "${active_dir}/data/signal-marker")" == received-INT ]] || fail "SIGINT did not reach app" ;;
     collector-failure) [[ "$(cat "${active_dir}/data/signal-marker")" == received-TERM ]] || fail "collector failure did not terminate app gracefully" ;;
+    operator-signals) [[ "$(cat "${active_dir}/data/signal-marker")" == HUP,USR1,TERM ]] || fail "the application did not see SIGHUP, SIGUSR1 and SIGTERM once each, in order" ;;
   esac
   # Compare kernel start time as well as PID, so PID reuse cannot cause a false
   # survivor report. This verifier shares the host PID namespace but is unprivileged.
@@ -136,9 +151,11 @@ PY
 run_case ignore-term 137 TERM
 run_case sigint 0 INT
 run_case collector-failure 125 unused
+run_case operator-signals 0 TERM
 python3 - "${output_dir}" <<'PY'
 import json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
-summary = {name: json.loads((root / name / "result.json").read_text()) for name in ["ignore-term", "sigint", "collector-failure"]}
+summary = {name: json.loads((root / name / "result.json").read_text())
+           for name in ["ignore-term", "sigint", "collector-failure", "operator-signals"]}
 (root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 PY
