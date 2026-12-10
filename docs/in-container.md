@@ -307,7 +307,9 @@ The capture holds every event that the probes saw when the block is there and
   ran untraced. Their activity is not in the other totals either.
 - **No closing block.** The collector or the agent was killed before it could
   report, for example by `docker kill`, by an expired stop grace period or by
-  the kernel's out-of-memory killer. Treat the capture as incomplete.
+  the kernel's out-of-memory killer. Or the agent could not write a record and
+  [stopped the run](#when-tracing-breaks-while-the-application-runs). Treat
+  the capture as incomplete.
 
 In the first two cases the agent also prints one line that starts with
 `ebpf-tracker-agent: capture is incomplete` to the container's stderr. Its
@@ -340,6 +342,25 @@ After the application exits, the collector delivers what it still holds. It
 has 30 seconds for that after an ordinary exit. After a stop request it is
 cut off four seconds past the shutdown timeout, and the remainder is reported
 in `lost_events`.
+
+## When tracing breaks while the application runs
+
+The agent does not let the application run on without its trace. When the
+collector ends while the application is still running, or a record cannot be
+written, the agent stops the application as it does on a stop request: the
+application gets `SIGTERM`, and `SIGKILL` once the shutdown timeout has
+passed. The agent then prints the reason and exits with status 125, not with
+the application's status.
+
+A full trace volume is the likely cause. Nothing rotates or limits the
+capture file, and a record takes about 150 bytes, more with long paths. An
+application that makes 1,000 traced calls a second writes about 13 GB a day.
+A capture that ends this way stops after its last complete record and has no
+closing block.
+
+That fits what this alpha is for, a bounded development or CI run whose
+capture has to be trusted. It is one more reason not to put the agent in
+front of a service that has to stay up.
 
 ## What a capture leaves out
 

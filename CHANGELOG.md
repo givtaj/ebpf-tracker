@@ -10,6 +10,7 @@ This file tracks notable repo changes in progress on this branch.
 - In-container agent: a file or process name that is not valid UTF-8 no longer stops the collector and the traced application. bpftrace now runs with `-f json` and its output is read as bytes, so a newline or `key=value` text in a name can no longer split or alter a record.
 - In-container agent: a program started by `exec` from a thread stays traced when the task table is full. The probe took a table entry for the process before it gave up the thread's old one, so another task could take the only free entry first. A process that still finds no entry is counted in `untracked_tasks`.
 - A `write` record keeps the size the program asked for when that is 2 GiB or more, in the in-container agent and in run mode. The probes printed the size with `%d`, for which bpftrace uses only the low 32 bits of a value, so such a size was recorded wrong or left out.
+- In-container agent: a capture that could not be finished because its volume filled up no longer ends in half a record. The volume took the first part of the record and refused the rest. That part is now removed again, so every line of such a capture can still be read.
 
 ### Changed
 
@@ -19,6 +20,7 @@ This file tracks notable repo changes in progress on this branch.
 
 ### Documentation
 
+- State in the [capture guide](docs/in-container.md#when-tracing-breaks-while-the-application-runs) what the agent does when tracing breaks while the application runs: it stops the application and exits with status 125 when the collector ends or a record cannot be written. The guide also says how fast a capture file grows, because a full trace volume is the likely cause.
 - Describe the closing totals, the limits that remain and the capture defects of the published alpha.5 package in the [capture guide](docs/in-container.md#check-that-a-capture-is-complete) and the alpha scope.
 - Document how to record paths of up to 199 bytes on Bookworm, where the default keeps 63: set `BPFTRACE_STRLEN=200` in the container's environment. The guide states what that costs in the output buffer.
 

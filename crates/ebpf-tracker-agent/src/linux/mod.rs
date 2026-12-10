@@ -10,7 +10,7 @@ use ebpf_tracker_events::StreamRecord;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{symlink, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
@@ -316,14 +316,62 @@ enum CollectorEvent {
 }
 
 fn write_record(output: &Mutex<File>, record: &StreamRecord) -> io::Result<()> {
-    // One write per record: a record is never left half written, and a busy
-    // trace does not spend a system call on every JSON token.
+    // One write per record, so a busy trace does not spend a system call on
+    // every JSON token.
     let mut line = serde_json::to_vec(record)?;
     line.push(b'\n');
-    output
+    let mut capture = output
         .lock()
-        .map_err(|_| io::Error::other("capture writer lock failed"))?
-        .write_all(&line)
+        .map_err(|_| io::Error::other("capture writer lock failed"))?;
+    append_whole(&mut *capture, &line)
+}
+
+/// A capture file as `append_whole` needs it: it is written at its end, and
+/// what a failed write left there can be cut off again.
+trait Capture: Write {
+    /// Where the next write lands.
+    fn position(&mut self) -> io::Result<u64>;
+    /// Ends the capture at `end`, and lets the next write land there.
+    fn end_at(&mut self, end: u64) -> io::Result<()>;
+}
+
+impl Capture for File {
+    fn position(&mut self) -> io::Result<u64> {
+        self.stream_position()
+    }
+
+    fn end_at(&mut self, end: u64) -> io::Result<()> {
+        self.set_len(end)?;
+        self.seek(SeekFrom::Start(end)).map(drop)
+    }
+}
+
+/// Appends one record, or none of it. A volume that fills up takes the first
+/// part of a write and refuses the rest. That part is cut off again, so a
+/// capture that could not be finished still ends with a complete record. The
+/// error returned is the one that stopped the write.
+fn append_whole(capture: &mut impl Capture, line: &[u8]) -> io::Result<()> {
+    let mut written = 0;
+    let error = loop {
+        match capture.write(&line[written..]) {
+            Ok(0) => break io::Error::from(io::ErrorKind::WriteZero),
+            Ok(count) => {
+                written += count;
+                if written >= line.len() {
+                    return Ok(());
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => break error,
+        }
+    };
+    if written > 0 {
+        // If this fails as well, the first error still says what happened.
+        let _ = capture
+            .position()
+            .and_then(|position| capture.end_at(position.saturating_sub(written as u64)));
+    }
+    Err(error)
 }
 
 fn session_record() -> StreamRecord {
@@ -650,6 +698,118 @@ mod tests {
             });
         }
         command.spawn().unwrap().id() as i32
+    }
+
+    /// A capture on a volume that has room for `room` more bytes.
+    #[derive(Default)]
+    struct Volume {
+        content: Vec<u8>,
+        at: usize,
+        room: usize,
+        interruptions: usize,
+        calls: usize,
+    }
+
+    impl Write for Volume {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.calls += 1;
+            if self.interruptions > 0 {
+                self.interruptions -= 1;
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let count = bytes.len().min(self.room);
+            if count == 0 {
+                return Err(io::Error::from_raw_os_error(libc::ENOSPC));
+            }
+            // Like a file that was not opened for appending: the bytes land
+            // at the position, wherever the file ends.
+            self.content.resize(self.at, 0);
+            self.content.extend_from_slice(&bytes[..count]);
+            self.at += count;
+            self.room -= count;
+            Ok(count)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Capture for Volume {
+        fn position(&mut self) -> io::Result<u64> {
+            Ok(self.at as u64)
+        }
+
+        fn end_at(&mut self, end: u64) -> io::Result<()> {
+            let end = end as usize;
+            self.room += self.content.len().saturating_sub(end);
+            self.content.truncate(end);
+            self.at = end;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_record_that_the_volume_has_no_room_for_leaves_nothing_behind() {
+        let first = b"{\"record\":1}\n";
+        let second = b"{\"record\":2,\"file\":\"/a/longer/path\"}\n";
+        // Room for the first record and for part of the second.
+        let mut volume = Volume {
+            room: first.len() + 9,
+            ..Volume::default()
+        };
+        append_whole(&mut volume, first).unwrap();
+        let error = append_whole(&mut volume, second).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::ENOSPC));
+        assert_eq!(volume.content, first);
+        // The next record starts where the last complete one ended.
+        volume.room = 64;
+        append_whole(&mut volume, second).unwrap();
+        assert_eq!(volume.content, [&first[..], second].concat());
+
+        // Nothing written, nothing to take back.
+        let mut full = Volume::default();
+        let error = append_whole(&mut full, first).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::ENOSPC));
+        assert!(full.content.is_empty() && full.at == 0);
+
+        // A write that a signal interrupted is made again, not reported.
+        let mut interrupted = Volume {
+            room: 64,
+            interruptions: 2,
+            ..Volume::default()
+        };
+        append_whole(&mut interrupted, first).unwrap();
+        assert_eq!(interrupted.content, first);
+        assert_eq!(interrupted.calls, 3);
+    }
+
+    #[test]
+    fn a_capture_file_can_be_cut_back_to_its_last_complete_record() {
+        let directory = RunDirectory::new().unwrap();
+        let path = directory.path.join("capture.jsonl");
+        let mut file = permissions::create_capture(&path).unwrap();
+        append_whole(&mut file, b"{\"record\":1}\n").unwrap();
+        let complete = file.position().unwrap();
+        assert_eq!(complete, 13);
+        // What a full volume leaves of the next record.
+        file.write_all(b"{\"reco").unwrap();
+        assert_eq!(file.position().unwrap(), complete + 6);
+        file.end_at(complete).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"{\"record\":1}\n");
+        // The file is not opened for appending, so the position has to move
+        // back with its end, or the next record would follow a gap.
+        append_whole(&mut file, b"{\"record\":2}\n").unwrap();
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            b"{\"record\":1}\n{\"record\":2}\n"
+        );
+        // A record goes to the file whole, as before.
+        let output = Mutex::new(file);
+        write_record(&output, &session_record()).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), 3);
+        assert!(text.ends_with("}\n"));
     }
 
     #[test]
