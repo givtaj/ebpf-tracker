@@ -19,6 +19,7 @@ This file tracks notable repo changes in progress on this branch.
 ### Documentation
 
 - Describe the closing totals, the limits that remain and the capture defects of the published alpha.5 package in the [capture guide](docs/in-container.md#check-that-a-capture-is-complete) and the alpha scope.
+- Document how to record paths of up to 199 bytes on Bookworm, where the default keeps 63: set `BPFTRACE_STRLEN=200` in the container's environment. The guide states what that costs in the output buffer.
 
 ### Verification
 

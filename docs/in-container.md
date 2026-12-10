@@ -361,8 +361,14 @@ in `lost_events`.
 - **Long paths.** Bookworm's bpftrace keeps the first 63 bytes of a path.
   Such a path is counted in `truncated_paths`. A path of exactly 63 bytes is
   counted too, because it cannot be told from one that was cut. bpftrace 0.18
-  and later append `..` to a path they cut. Paths are recorded as the
-  application passed them: a relative path is not resolved.
+  and later append `..` to a path they cut. To keep more of a path, set the
+  collector's string length in the container's environment:
+  `BPFTRACE_STRLEN` for bpftrace before 0.20, which includes Bookworm, and
+  `BPFTRACE_MAX_STRLEN` from 0.20. Bookworm's bpftrace 0.17 and bpftrace 0.20
+  accept `200` at most, which keeps paths of up to 199 bytes. Every path
+  then takes that much room in the output buffer, whatever its own length,
+  so the buffer holds about half as many file opens at a time. Paths are
+  recorded as the application passed them: a relative path is not resolved.
 - **Names that are not UTF-8.** Each byte that cannot be decoded becomes
   U+FFFD in the record. That includes a longer UTF-8 path cut inside a
   character. Process names hold 15 bytes at most, which is the kernel's
