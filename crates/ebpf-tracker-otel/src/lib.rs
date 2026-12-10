@@ -775,6 +775,7 @@ mod tests {
                 fd: None,
                 return_value: None,
                 errno: None,
+                address: None,
             },
             StreamRecord::Syscall {
                 timestamp_unix_ms: 12,
@@ -786,6 +787,7 @@ mod tests {
                 fd: None,
                 return_value: None,
                 errno: None,
+                address: None,
             },
             StreamRecord::Syscall {
                 timestamp_unix_ms: 15,
@@ -797,6 +799,7 @@ mod tests {
                 fd: None,
                 return_value: None,
                 errno: None,
+                address: None,
             },
             StreamRecord::Aggregate {
                 timestamp_unix_ms: 20,
@@ -836,6 +839,7 @@ mod tests {
                                 fd: None,
                                 return_value: None,
                                 errno: None,
+                                address: None,
                             },
                             super::SyscallEvent {
                                 timestamp_unix_ms: 12,
@@ -845,6 +849,7 @@ mod tests {
                                 fd: None,
                                 return_value: None,
                                 errno: None,
+                                address: None,
                             },
                         ],
                     },
@@ -867,6 +872,7 @@ mod tests {
                             fd: None,
                             return_value: None,
                             errno: None,
+                            address: None,
                         }],
                     },
                 ],
@@ -1025,6 +1031,7 @@ mod tests {
                         fd: None,
                         return_value: None,
                         errno: None,
+                        address: None,
                     },
                     super::SyscallEvent {
                         timestamp_unix_ms: 12,
@@ -1034,6 +1041,7 @@ mod tests {
                         fd: None,
                         return_value: None,
                         errno: None,
+                        address: None,
                     },
                 ],
             }],

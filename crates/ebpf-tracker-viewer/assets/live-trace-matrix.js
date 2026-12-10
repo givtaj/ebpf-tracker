@@ -1362,7 +1362,11 @@ function eventText(event) {
     case "execve":
       return `${event.comm || "unknown"} execve pid=${event.pid || "?"}`;
     case "connect":
-      return `${event.comm || "unknown"} connect fd=${event.fd ?? "?"}`;
+      // The in-container agent records where a connect went. Run mode records
+      // only the descriptor.
+      return `${event.comm || "unknown"} connect ${
+        typeof event.address === "string" && event.address ? shortPath(event.address) : `fd=${event.fd ?? "?"}`
+      }`;
     case "write":
       return `${event.comm || "unknown"} write ${Number(event.bytes || 0)}B`;
     case "aggregate":

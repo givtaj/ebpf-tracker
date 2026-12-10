@@ -68,10 +68,20 @@ for record in events:
         require(type(result) is int and type(error) is int and error == (-result if result < 0 else 0),
                 f"a completed {kind} needs a result and the errno that matches it: {record}")
         require(isinstance(record.get("file"), str) and record["file"], f"a {kind} needs its path: {record}")
-    elif kind == "write":
-        require(type(record.get("bytes")) is int and record["bytes"] >= 0, f"a write needs its size: {record}")
     else:
-        require(type(record.get("fd")) is int, f"a connect needs its descriptor: {record}")
+        # A write or a connect is recorded when it returns, with the errno
+        # worked out from its result.
+        result, error = record.get("return_value"), record.get("errno")
+        require(type(result) is int and type(error) is int and error == (-result if result < 0 else 0),
+                f"a completed {kind} needs a result and the errno that matches it: {record}")
+        require(type(record.get("fd")) is int, f"a {kind} needs its descriptor: {record}")
+        require("file" not in record, f"a {kind} names no file: {record}")
+        if kind == "write":
+            require(type(record.get("bytes")) is int and record["bytes"] == max(result, 0),
+                    f"a write's size is the bytes the kernel took: {record}")
+        else:
+            require(isinstance(record.get("address"), str) and record["address"],
+                    f"a connect needs its address: {record}")
 
 # The kernel counts each event beside the printf that reports it, so the
 # counts cover events whose output never arrived. Whatever is not in the
@@ -163,10 +173,11 @@ if case == "names":
         # character. From 0.18 it marks the cut with "..".
         require(cut["file"] in ("a" * 62 + "\ufffd", "a" * 62 + "\ufffd.."), f"unexpected cut: {cut}")
         require(totals["truncated_paths"] >= 1, "a cut path must be counted in truncated_paths")
-    # A size is a 64-bit number. This write asked for 5 GiB, and the record
-    # holds what was asked, not its low 32 bits.
-    large = only([r for r in events if r["kind"] == "write" and r["bytes"] >= 1 << 31], "a write of 5 GiB")
-    require(large["bytes"] == 5 << 30 and large["comm"] == "perl", f"a write size above 32 bits: {large}")
+    # One call does not move 5 GiB: the kernel takes a little under 2 GiB of
+    # it, and the record holds that result, which is the largest there is.
+    large = only([r for r in events if r["kind"] == "write" and r["bytes"] >= 1 << 30], "a write that asked for 5 GiB")
+    require((1 << 31) - (1 << 16) <= large["bytes"] < 1 << 31 and large["comm"] == "perl",
+            f"the largest write one call can make: {large}")
     require(succeeded(only([r for r in opens if r["file"] == "names-complete.txt"], "the workload's last open")),
             "the workload must run to its end")
 elif case == "threads":
@@ -188,6 +199,58 @@ elif case == "threads":
     after = [r for r in opens if r["file"] == "after-thread-exec.txt"]
     require(after and all(absent(r) and r["comm"] == "cat" for r in after),
             "activity after an exec from a thread must stay in the capture")
+elif case == "sockets":
+    complete()
+    connects = [record for record in events if record["kind"] == "connect"]
+    writes = [record for record in events if record["kind"] == "write"]
+    port = int((root / "data/tcp-port.txt").read_text())
+
+    def connects_to(address):
+        return [record for record in connects if record["address"] == address]
+
+    # Every call that sends bytes is a write record with the bytes the kernel
+    # took, on the descriptor that the connect record names.
+    sizes = {11: "send", 30: "sendmsg", 42: "writev", 29: "write"}
+    tcp = connects_to(f"127.0.0.1:{port}")
+    require(len(tcp) == 2, f"two connects to the listener, one of them non-blocking: {tcp}")
+    carrier = [record for record in tcp
+               if sorted(w["bytes"] for w in writes if (w["pid"], w["fd"]) == (record["pid"], record["fd"]))
+               == sorted(sizes)]
+    require(len(carrier) == 1 and succeeded(carrier[0]),
+            f"send, sendmsg, writev and write must each be recorded once on the connected socket: {tcp}")
+    pending = [record for record in tcp if record is not carrier[0]][0]
+    require(pending["errno"] in (0, 115), f"a non-blocking connect is done or in progress: {pending}")
+    for size, call in ((31, "sendto with a destination"), (37, "pwrite64")):
+        sent = only([w for w in writes if w["bytes"] == size], call)
+        require(succeeded(sent) and sent["fd"] != carrier[0]["fd"], f"{call}: {sent}")
+    failed = only([w for w in writes if w["fd"] == 987], "a write to a closed descriptor")
+    require((failed["return_value"], failed["errno"], failed["bytes"]) == (-9, 9, 0), f"failed write: {failed}")
+
+    refused = only(connects_to("127.0.0.1:1"), "a refused connect")
+    require((refused["return_value"], refused["errno"]) == (-111, 111), f"refused connect: {refused}")
+    six = only(connects_to("[2001:db8::1:2:3%7]:4321"), "a connect to an IPv6 address")
+    require(six["return_value"] < 0, f"an IPv6 address on an IPv4 socket cannot connect: {six}")
+    # The name ends where the length says, with or without a closing zero byte.
+    by_path = connects_to("unix:listen.sock")
+    require(len(by_path) == 2 and all(succeeded(record) for record in by_path),
+            f"two connects to the Unix socket path: {[r['address'] for r in connects]}")
+    # A name is recorded whole, whatever the collector's string limit is.
+    require(succeeded(only(connects_to("unix:" + "l" * 100), "a connect to a path of 100 bytes")),
+            "long Unix path result")
+    # A name that ends where readable memory ends is recorded whole as well:
+    # the probe reads no byte after an address, so it loses none of its own.
+    for name in ("e", "ed", "edg", "edge", "edge-", "edge-o", "edge-of-page.sock", "E" * 108):
+        at_edge = only(connects_to("unix:" + name), f"a connect to a name of {len(name)} bytes at the end of a page")
+        require(succeeded(at_edge), f"result of the connect to a name of {len(name)} bytes: {at_edge}")
+    # In the abstract namespace a zero byte is part of the name. It is shown
+    # as "@", like the one that starts the name.
+    abstract = sorted(record["address"] for record in connects if record["address"].startswith("unix:@"))
+    perl = refused["pid"]
+    require(abstract == [f"unix:@capture-{perl}", f"unix:@zero@byte-{perl}"]
+            and all(succeeded(record) for record in connects if record["address"].startswith("unix:@")),
+            f"abstract names: {abstract}")
+    require(succeeded(only(connects_to("family:16"), "a netlink connect")), "netlink connect result")
+    require(len(connects) == 18, f"unexpected connect records: {[r['address'] for r in connects]}")
 elif case in ("burst", "burst-small-buffer"):
     require(totals["writes"] >= 300000, f"the kernel must count every write of the burst: {totals['writes']}")
     require(all(r["bytes"] == 1 for r in events if r["kind"] == "write" and r["comm"] == "dd"), "burst write sizes")

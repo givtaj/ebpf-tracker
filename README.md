@@ -50,8 +50,10 @@ The in-container agent starts the API as its existing non-root user and records
 the traced container stops the API and flushes the capture. From alpha.4 onward, a
 completed open includes the kernel return value and errno. Earlier captures
 and command-mode open attempts have **unknown** outcomes. A successful open
-establishes that a file descriptor was obtained. Request identity, file contents,
-remote addresses and HTTP latency are outside the capture. [Event format](./crates/ebpf-tracker-events/README.md)
+establishes that a file descriptor was obtained. Request identity, file contents
+and HTTP latency are outside the capture. So is the address of a connection in
+the published alpha.5 package; the agent on `main` records it.
+[Event format](./crates/ebpf-tracker-events/README.md)
 
 The tagged alpha.4 amd64 and arm64 release tests each recorded four missing-file
 failures and five successful control opens during the synthetic Axum test.

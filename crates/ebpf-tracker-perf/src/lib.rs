@@ -144,6 +144,7 @@ pub fn stream_record_for_perf_trace_line_at(
         fd: parsed.fd,
         return_value: None,
         errno: None,
+        address: None,
     })
 }
 

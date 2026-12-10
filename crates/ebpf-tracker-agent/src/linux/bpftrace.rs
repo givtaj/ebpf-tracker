@@ -13,6 +13,7 @@ pub(super) const PROGRAM: &str = "/usr/bin/bpftrace";
 
 const PROBE: &str = include_str!("../probe.bt");
 const OPEN_PROBE: &str = include_str!("../probe-open.bt");
+const WRITE_PROBE: &str = include_str!("../probe-write.bt");
 
 /// Syscalls that open a file by path, with the tracepoint field that holds it.
 /// `openat` is checked at startup. The others are hooked where the kernel has
@@ -22,6 +23,17 @@ const OPEN_SYSCALLS: &[(&str, &str)] = &[
     ("open", "filename"),
     ("openat2", "filename"),
     ("creat", "pathname"),
+];
+
+/// Syscalls that send bytes to a descriptor and return how many were taken.
+/// `write` is checked at startup. A socket send from the C library is `sendto`
+/// or `sendmsg`, and a vectored write is `writev`; none of them is `write`.
+///
+/// Not in the list: `sendmmsg`, which returns a count of messages, and
+/// `sendfile`, `splice` and `copy_file_range`, which move bytes between two
+/// descriptors without passing through the program.
+const WRITE_SYSCALLS: &[&str] = &[
+    "write", "pwrite64", "writev", "pwritev", "pwritev2", "sendto", "sendmsg",
 ];
 
 /// Entries in each probe map. The task table is the one that fills: a child
@@ -52,6 +64,12 @@ pub(super) fn script(has_syscall: impl Fn(&str) -> bool) -> String {
                     .replace("SYSCALL", syscall)
                     .replace("PATHFIELD", path_field),
             );
+        }
+    }
+    for syscall in WRITE_SYSCALLS {
+        if *syscall == "write" || has_syscall(syscall) {
+            script.push('\n');
+            script.push_str(&WRITE_PROBE.replace("SYSCALL", syscall));
         }
     }
     script
@@ -287,6 +305,45 @@ mod tests {
         let taken = exec.find("@agent_tids[args->pid] = 1;").unwrap();
         let counted = exec.find("@agent_tasks_untracked = count();").unwrap();
         assert!(given_up < taken && taken < counted);
+    }
+
+    #[test]
+    fn script_hooks_every_call_that_sends_bytes_where_the_kernel_has_it() {
+        let minimal = script(|_| false);
+        assert!(minimal.contains("tracepoint:syscalls:sys_enter_write\n"));
+        assert!(minimal.contains("tracepoint:syscalls:sys_exit_write\n"));
+        assert!(!minimal.contains("sys_enter_sendto\n"));
+        assert_eq!(minimal.matches("printf(\"write pid=").count(), 1);
+
+        let full = script(|_| true);
+        for syscall in WRITE_SYSCALLS {
+            for half in ["enter", "exit"] {
+                let probe = format!("tracepoint:syscalls:sys_{half}_{syscall}\n");
+                assert_eq!(full.matches(&probe).count(), 1, "{probe}");
+            }
+        }
+        // A socket send and a vectored write are `write` records too, and
+        // each is counted in the kernel where it is printed.
+        assert_eq!(full.matches("printf(\"write pid=").count(), 7);
+        assert_eq!(full.matches("@agent_seen_write = count();").count(), 7);
+        // A connect is reported once, when it returns. The script has two
+        // ways to print it: a Unix socket with the bytes of its address that
+        // the length covers, 110 at most, any other family with the first 28.
+        assert_eq!(
+            full.matches("tracepoint:syscalls:sys_exit_connect\n")
+                .count(),
+            1
+        );
+        assert_eq!(full.matches("printf(\"connect pid=").count(), 2);
+        // A Unix socket name has no fixed place to be read from past the
+        // first eight bytes: thirteen runs of eight are counted back from
+        // the end of the address, so that no read reaches past it.
+        assert_eq!(
+            full.matches(" ? *(uint64 *)uptr($addr + $end - ").count(),
+            13
+        );
+        assert!(!full.contains("uptr($addr + 104)"));
+        assert_eq!(full.matches("@agent_seen_connect = count();").count(), 1);
     }
 
     #[test]
