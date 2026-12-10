@@ -96,8 +96,9 @@ totals of each capture:
   replaces the process from a thread that is not its main thread. The image
   carries a small `thread-cases` helper for this.
 - `burst` makes 300,000 one-byte writes in a row. `burst-small-buffer` repeats
-  that with output buffers of eight pages and requires the loss to be
-  reported.
+  that with output buffers of eight pages while the agent is stopped, so that
+  nothing reads the events and most of them are certain to be lost. It
+  requires the loss to be reported.
 - `tasks` starts more children than a deliberately small task table holds and
   requires the untracked ones to be counted.
 

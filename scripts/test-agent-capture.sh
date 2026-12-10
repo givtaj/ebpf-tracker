@@ -103,11 +103,42 @@ host = {"bpftrace": lines[0].removeprefix("bpftrace ").strip(), "cpus": int(line
 print("agent capture: host: " + json.dumps(host))
 PY
 
-# run_case <name> <expected exit> [NAME=value ...]
+# signal_agent <case directory> <signal>
+signal_agent() {
+  if [[ -n "${image}" ]]; then
+    docker kill --signal "$2" "${active_container}" >/dev/null
+  else
+    kill -s "$2" "$(cat "$1/agent.pid")"
+  fi
+}
+
+# stall_agent <case directory>
+# Stops the agent when the workload asks for it, and lets it go on once the
+# workload has made its burst. A stopped agent reads nothing: bpftrace's pipe
+# fills, then its buffer, and the kernel has to drop events however fast this
+# machine is. Waiting for the reader to fall behind by itself is not enough,
+# because on a quick host it sometimes does not.
+stall_agent() {
+  local case_dir="$1" data="$1/data"
+  until [[ -e "${data}/stall-ready" ]]; do
+    [[ ! -e "${case_dir}/finished" ]] || return 1
+    sleep 0.05
+  done
+  signal_agent "${case_dir}" STOP || return 1
+  : >"${data}/stalled"
+  # A stopped agent cannot finish, so only the case's time limit ends this
+  # wait early.
+  until [[ -e "${data}/burst-done" || -e "${case_dir}/finished" ]]; do sleep 0.05; done
+  [[ ! -e "${case_dir}/finished" ]] || return 1
+  signal_agent "${case_dir}" CONT
+}
+
+# [stall=yes] run_case <name> <expected exit> [NAME=value ...]
 # The workload is read from stdin. It runs as the application, from its own
 # directory, so it can use relative paths that stay short on every host.
+# With stall=yes the agent is stopped while the workload makes its burst.
 run_case() {
-  local name="$1" expected="$2" actual
+  local name="$1" expected="$2" actual stalling="" stalled=0
   shift 2
   local case_dir="${output_dir}/${name}" assignment
   local -a invocation
@@ -127,15 +158,28 @@ run_case() {
     invocation=(env "$@" "${agent}" --app-user "${app_user}"
       --output "${case_dir}/traces/events.jsonl" -- /bin/sh "${case_dir}/data/workload.sh")
   fi
-  if python3 -c 'import subprocess, sys
+  if [[ -n "${stall:-}" ]]; then
+    stall_agent "${case_dir}" &
+    stalling=$!
+  fi
+  # The process started here is the agent itself when there is no container,
+  # so its ID is kept for signal_agent.
+  if python3 -c 'import pathlib, subprocess, sys
+process = subprocess.Popen(sys.argv[2:])
+pathlib.Path(sys.argv[1]).write_text(str(process.pid))
 try:
-    sys.exit(subprocess.run(sys.argv[1:], timeout=180).returncode)
+    sys.exit(process.wait(timeout=180))
 except subprocess.TimeoutExpired:
+    process.kill()
+    process.wait()
     print("agent capture: case exceeded 180 seconds", file=sys.stderr)
-    sys.exit(124)' "${invocation[@]}" </dev/null >"${case_dir}/stdout.log" 2>"${case_dir}/stderr.log"; then actual=0; else actual=$?; fi
+    sys.exit(124)' "${case_dir}/agent.pid" "${invocation[@]}" </dev/null >"${case_dir}/stdout.log" 2>"${case_dir}/stderr.log"; then actual=0; else actual=$?; fi
+  : >"${case_dir}/finished"
+  if [[ -n "${stalling}" ]]; then wait "${stalling}" || stalled=$?; fi
   if [[ -n "${active_container}" ]]; then docker rm -f "${active_container}" >/dev/null 2>&1 || true; active_container=""; fi
   # The agent's exit status is the application's, whatever the capture missed.
   [[ "${actual}" -eq "${expected}" ]] || { cat "${case_dir}/stderr.log" >&2; fail "${name}: expected exit ${expected}, got ${actual}"; }
+  [[ "${stalled}" -eq 0 ]] || fail "${name}: the agent was not stopped during the burst"
   python3 "${script_dir}/check-agent-capture.py" "${case_dir}" "${actual}" || { printf -- '--- %s agent stderr ---\n' "${name}" >&2; tail -n 40 "${case_dir}/stderr.log" >&2; exit 1; }
   # A burst capture runs to tens of megabytes. Its two ends are kept as evidence.
   if [[ "$(wc -l <"${case_dir}/traces/events.jsonl")" -gt 5000 ]]; then
@@ -188,9 +232,13 @@ fi
 run_case burst 0 <<'EOF'
 exec dd if=/dev/zero of=/dev/null bs=1 count=300000 status=none
 EOF
-# The same burst with a buffer far too small: loss is certain and must be reported.
-run_case burst-small-buffer 0 BPFTRACE_PERF_RB_PAGES=8 <<'EOF'
-exec dd if=/dev/zero of=/dev/null bs=1 count=300000 status=none
+# The same burst with small buffers, made while the agent is stopped: the loss
+# is certain and must be reported.
+stall=yes run_case burst-small-buffer 0 BPFTRACE_PERF_RB_PAGES=8 <<'EOF'
+: > stall-ready
+while [ ! -e stalled ]; do sleep 0.05; done
+dd if=/dev/zero of=/dev/null bs=1 count=300000 status=none
+: > burst-done
 EOF
 
 # More live tasks than the task table holds. Both spellings of the limit are

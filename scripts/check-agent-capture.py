@@ -187,7 +187,10 @@ elif case in ("burst", "burst-small-buffer"):
     require(totals["writes"] >= 300000, f"the kernel must count every write of the burst: {totals['writes']}")
     require(all(r["bytes"] == 1 for r in events if r["kind"] == "write" and r["comm"] == "dd"), "burst write sizes")
     if case == "burst-small-buffer":
-        require(totals["lost_events"] > 0, "a burst through a 32 KiB buffer must lose events and say so")
+        # The agent was stopped for the whole burst. What the pipe and the
+        # buffers of eight pages hold is a small part of it.
+        require(totals["lost_events"] > 150000,
+                f"a burst that nobody reads must lose most of its events and say so: {totals['lost_events']}")
 elif case == "tasks":
     require(totals["untracked_tasks"] > 0 and "child tasks could not be tracked" in stderr,
             "children beyond the task table must be counted and reported")
