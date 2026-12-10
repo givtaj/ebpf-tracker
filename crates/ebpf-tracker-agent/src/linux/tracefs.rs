@@ -30,6 +30,13 @@ impl TracingMounts {
     pub(super) fn has_syscall(&self, name: &str) -> bool {
         has_syscall(&self.root, name)
     }
+
+    /// Where the path starts in a `sched_process_exec` event, if the kernel
+    /// describes that event the way every release so far has.
+    pub(super) fn exec_path_offset(&self) -> Option<u64> {
+        let format = self.root.join("events/sched/sched_process_exec/format");
+        exec_path_offset(&fs::read_to_string(format).ok()?)
+    }
 }
 
 impl Drop for TracingMounts {
@@ -58,6 +65,33 @@ fn has_syscall(root: &Path, name: &str) -> bool {
     ["sys_enter_", "sys_exit_"]
         .iter()
         .all(|half| has_event(root, &format!("syscalls/{half}{name}")))
+}
+
+/// The path is the event's only variable-length field, and the kernel puts
+/// such data right behind the fixed fields. The field itself holds only where
+/// the data is, which is what bpftrace 0.23 gets wrong.
+fn exec_path_offset(format: &str) -> Option<u64> {
+    let mut fixed_end = 0;
+    let mut variable_fields = 0;
+    for line in format.lines() {
+        let Some(field) = line.trim().strip_prefix("field:") else {
+            continue;
+        };
+        let mut parts = field.split(';').map(str::trim);
+        let declaration = parts.next()?;
+        let mut number =
+            |name: &str| -> Option<u64> { parts.next()?.strip_prefix(name)?.trim().parse().ok() };
+        let offset = number("offset:")?;
+        let size = number("size:")?;
+        fixed_end = fixed_end.max(offset.checked_add(size)?);
+        if declaration.starts_with("__data_loc ") {
+            if declaration != "__data_loc char[] filename" {
+                return None;
+            }
+            variable_fields += 1;
+        }
+    }
+    (variable_fields == 1).then_some(fixed_end)
 }
 
 pub(super) fn prepare() -> Result<TracingMounts, String> {
@@ -116,7 +150,7 @@ pub(super) fn prepare() -> Result<TracingMounts, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{available, has_syscall, REQUIRED_EVENTS};
+    use super::{available, exec_path_offset, has_syscall, REQUIRED_EVENTS};
     use crate::linux::RunDirectory;
     use std::fs;
 
@@ -149,6 +183,37 @@ mod tests {
             }
             assert!(!available(&directory.path), "{missing}");
         }
+    }
+
+    #[test]
+    fn the_exec_path_starts_right_behind_the_fixed_fields() {
+        // As Linux 6.18 prints it.
+        let format = "name: sched_process_exec\nID: 365\nformat:\n\
+            \tfield:unsigned short common_type;\toffset:0;\tsize:2;\tsigned:0;\n\
+            \tfield:unsigned char common_flags;\toffset:2;\tsize:1;\tsigned:0;\n\
+            \tfield:unsigned char common_preempt_count;\toffset:3;\tsize:1;\tsigned:0;\n\
+            \tfield:int common_pid;\toffset:4;\tsize:4;\tsigned:1;\n\n\
+            \tfield:__data_loc char[] filename;\toffset:8;\tsize:4;\tsigned:0;\n\
+            \tfield:pid_t pid;\toffset:12;\tsize:4;\tsigned:1;\n\
+            \tfield:pid_t old_pid;\toffset:16;\tsize:4;\tsigned:1;\n\n\
+            print fmt: \"filename=%s pid=%d old_pid=%d\", __get_str(filename), REC->pid, REC->old_pid\n";
+        assert_eq!(exec_path_offset(format), Some(20));
+        // A field the kernel might add one day moves the path with it.
+        let wider = format.replace(
+            "\tfield:pid_t old_pid;\toffset:16;\tsize:4;\tsigned:1;\n",
+            "\tfield:pid_t old_pid;\toffset:16;\tsize:4;\tsigned:1;\n\
+             \tfield:u64 inode;\toffset:24;\tsize:8;\tsigned:0;\n",
+        );
+        assert_eq!(exec_path_offset(&wider), Some(32));
+        // Anything else is not a layout the agent can vouch for.
+        let second = format.replace("pid_t old_pid", "__data_loc char[] interp");
+        assert_eq!(exec_path_offset(&second), None);
+        assert_eq!(exec_path_offset(&format.replace("__data_loc ", "")), None);
+        assert_eq!(
+            exec_path_offset(&format.replace("offset:16", "offset:x")),
+            None
+        );
+        assert_eq!(exec_path_offset(""), None);
     }
 
     #[test]

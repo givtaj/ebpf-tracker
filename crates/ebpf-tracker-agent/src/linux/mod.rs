@@ -27,6 +27,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const INTERNAL_CONFIG: &str = "EBPF_TRACKER_AGENT_INTERNAL_CONFIG";
 const READY: &str = "__EBPF_TRACKER_AGENT_READY__";
 const SCOPE: &str = "__EBPF_TRACKER_AGENT_SCOPE__";
+const STARTED: &str = "__EBPF_TRACKER_AGENT_STARTED__";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(20);
 /// How long the collector may take to finish once the workload has ended.
@@ -225,10 +226,16 @@ fn run_inner(options: Options) -> Result<i32, String> {
     )
     .map_err(|error| format!("cannot prepare workload configuration: {error}"))?;
     let probe = directory.path.join("probe.bt");
-    let script = bpftrace::script(|syscall| tracing.has_syscall(syscall));
+    let helper = directory.path.join("workload-helper");
+    let path_trial = settings.cut_paths.path_trial(
+        tracing.exec_path_offset(),
+        helper.as_os_str().as_encoded_bytes(),
+    );
+    let script = bpftrace::script(version, path_trial.as_ref(), |syscall| {
+        tracing.has_syscall(syscall)
+    });
     write_private(&probe, script.as_bytes())
         .map_err(|error| format!("cannot prepare scoped probe: {error}"))?;
-    let helper = directory.path.join("workload-helper");
     symlink(
         std::env::current_exe().map_err(|error| error.to_string())?,
         &helper,
@@ -272,8 +279,15 @@ fn run_inner(options: Options) -> Result<i32, String> {
     let event_sender = sender.clone();
     let capture = Arc::clone(&output);
     let cut_paths = settings.cut_paths;
+    let started_program = helper.into_os_string().into_encoded_bytes();
     let out_thread = spawn_without_signals(move || {
-        collector::read_collector(collector_stdout, &capture, &event_sender, &cut_paths)
+        collector::read_collector(
+            collector_stdout,
+            &capture,
+            &event_sender,
+            &cut_paths,
+            &started_program,
+        )
     });
     let err_thread =
         spawn_without_signals(move || collector::read_diagnostics(collector_stderr, &sender));
@@ -370,6 +384,8 @@ fn optional_number(path: &Path) -> Result<Option<i32>, String> {
 enum CollectorEvent {
     Ready,
     Scope(i32),
+    /// The collector showed the right path for the helper it started.
+    ReadsPaths,
     Error(String),
 }
 
@@ -518,6 +534,7 @@ fn supervise(
     let started = Instant::now();
     let mut ready = false;
     let mut scope_pid = None;
+    let mut reads_paths = false;
     let mut released = false;
     let mut app_pid = None;
     let mut app_status = None;
@@ -534,6 +551,7 @@ fn supervise(
             match event {
                 CollectorEvent::Ready => ready = true,
                 CollectorEvent::Scope(pid) => scope_pid = Some(pid),
+                CollectorEvent::ReadsPaths => reads_paths = true,
                 CollectorEvent::Error(error) => {
                     failure.get_or_insert(error);
                 }
@@ -607,7 +625,11 @@ fn supervise(
             }
         }
         if !released && started.elapsed() >= startup_timeout && stop_signal.is_none() {
-            failure.get_or_insert("tracing readiness/scope handshake timed out; the application was not released (requires the Linux host PID namespace)".into());
+            failure.get_or_insert(if ready && scope_pid.is_some() && !reads_paths {
+                "the collector never showed the path of the helper it started, so its reading of program paths could not be checked; the application was not released".into()
+            } else {
+                "tracing readiness/scope handshake timed out; the application was not released (requires the Linux host PID namespace)".into()
+            });
         }
         if !released
             && ready
@@ -616,6 +638,9 @@ fn supervise(
             && collector_status.is_none()
         {
             match optional_number(&directory.join("helper-pid")) {
+                // The path check arrives on its own line, before or after
+                // the scope: wait for it without failing the scope check.
+                Ok(Some(pid)) if Some(pid) == scope_pid && pid > 1 && !reads_paths => {}
                 Ok(Some(pid)) if Some(pid) == scope_pid && pid > 1 => {
                     let result = write_record(output, &session_record())
                         .and_then(|_| write_private(&directory.join("go"), b"ready"));
@@ -1049,6 +1074,7 @@ mod tests {
         let (sender, receiver) = mpsc::channel();
         sender.send(CollectorEvent::Ready).unwrap();
         sender.send(CollectorEvent::Scope(collector)).unwrap();
+        sender.send(CollectorEvent::ReadsPaths).unwrap();
         let status = supervise(
             collector,
             &directory.path,
@@ -1110,6 +1136,7 @@ mod tests {
         let (sender, receiver) = mpsc::channel();
         sender.send(CollectorEvent::Ready).unwrap();
         sender.send(CollectorEvent::Scope(collector)).unwrap();
+        sender.send(CollectorEvent::ReadsPaths).unwrap();
         let result = supervise(
             collector,
             &directory.path,
@@ -1202,6 +1229,7 @@ mod tests {
         let (sender, receiver) = mpsc::channel();
         sender.send(CollectorEvent::Ready).unwrap();
         sender.send(CollectorEvent::Scope(collector)).unwrap();
+        sender.send(CollectorEvent::ReadsPaths).unwrap();
         let result = supervise(
             collector,
             &directory.path,
@@ -1414,9 +1442,15 @@ mod tests {
     }
 
     #[test]
-    fn missing_or_mismatched_scope_never_releases_workload() {
+    fn an_incomplete_or_mismatched_handshake_never_releases_workload() {
         let _lock = PROCESS_TESTS.lock().unwrap();
-        for wrong_scope in [false, true] {
+        // Each case lacks one thing: the scope, the right scope, or the proof
+        // that the collector reads a program's path.
+        for (scope_offset, reads_paths, expected) in [
+            (None, true, "handshake timed out"),
+            (Some(1), true, "PID mismatch"),
+            (Some(0), false, "never showed the path"),
+        ] {
             let _signals = SignalGuard::install().unwrap();
             let directory = RunDirectory::new().unwrap();
             let output = Mutex::new(
@@ -1426,10 +1460,15 @@ mod tests {
             write_number(&directory.path.join("helper-pid"), collector).unwrap();
             let (sender, receiver) = mpsc::channel();
             sender.send(CollectorEvent::Ready).unwrap();
-            if wrong_scope {
-                sender.send(CollectorEvent::Scope(collector + 1)).unwrap();
+            if let Some(offset) = scope_offset {
+                sender
+                    .send(CollectorEvent::Scope(collector + offset))
+                    .unwrap();
             }
-            assert!(supervise(
+            if reads_paths {
+                sender.send(CollectorEvent::ReadsPaths).unwrap();
+            }
+            let error = supervise(
                 collector,
                 &directory.path,
                 &receiver,
@@ -1438,7 +1477,8 @@ mod tests {
                 Duration::from_millis(80),
                 FLUSH,
             )
-            .is_err());
+            .unwrap_err();
+            assert!(error.contains(expected), "{error}");
             assert!(!directory.path.join("go").exists());
         }
     }
