@@ -8,6 +8,7 @@ This file tracks notable repo changes in progress on this branch.
 
 - In-container agent: record opens made with `open`, `openat2` and `creat` as well as `openat`, read each path when the syscall returns so it is no longer empty in a newly forked child, and keep tracing a program started by `exec` from a thread other than the main thread.
 - In-container agent: a file or process name that is not valid UTF-8 no longer stops the collector and the traced application. bpftrace now runs with `-f json` and its output is read as bytes, so a newline or `key=value` text in a name can no longer split or alter a record.
+- In-container agent: a program started by `exec` from a thread stays traced when the task table is full. The probe took a table entry for the process before it gave up the thread's old one, so another task could take the only free entry first. A process that still finds no entry is counted in `untracked_tasks`.
 - A `write` record keeps the size the program asked for when that is 2 GiB or more, in the in-container agent and in run mode. The probes printed the size with `%d`, for which bpftrace uses only the low 32 bits of a value, so such a size was recorded wrong or left out.
 
 ### Changed

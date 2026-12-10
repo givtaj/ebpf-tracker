@@ -275,6 +275,21 @@ mod tests {
     }
 
     #[test]
+    fn an_exec_from_a_thread_gives_up_its_old_task_entry_before_it_takes_one() {
+        // With a full task table the process ID fits only in the entry that
+        // the thread's old ID gives up. A miss has to be counted.
+        let script = script(|_| true);
+        let exec = &script[script
+            .find("tracepoint:sched:sched_process_exec\n")
+            .unwrap()..];
+        let exec = &exec[..exec.find("printf(").unwrap()];
+        let given_up = exec.find("delete(@agent_tids[args->old_pid]);").unwrap();
+        let taken = exec.find("@agent_tids[args->pid] = 1;").unwrap();
+        let counted = exec.find("@agent_tasks_untracked = count();").unwrap();
+        assert!(given_up < taken && taken < counted);
+    }
+
+    #[test]
     fn version_is_read_from_the_usual_banner() {
         assert_eq!(parse_version("bpftrace v0.17.0\n"), Some(Version(0, 17)));
         assert_eq!(parse_version("bpftrace v0.20.2"), Some(Version(0, 20)));

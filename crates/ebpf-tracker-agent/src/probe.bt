@@ -56,10 +56,16 @@ tracepoint:sched:sched_process_exec
 {
   // An exec from a thread that is not the main thread ends the old main
   // thread first, which takes the process ID out of scope. The calling thread
-  // then takes over that ID. Put it back, and retire the thread's old ID.
-  @agent_tids[args->pid] = 1;
+  // then takes over that ID. Retire the thread's old ID and put the process
+  // ID back, in that order: the entry that was just freed is then there for
+  // it even when the table is full. If another task still took it first,
+  // the process is counted as untracked like a child that did not fit.
   if (args->old_pid != args->pid) {
     delete(@agent_tids[args->old_pid]);
+  }
+  @agent_tids[args->pid] = 1;
+  if (@agent_tids[args->pid] == 0) {
+    @agent_tasks_untracked = count();
   }
   delete(@agent_pending[args->old_pid]);
   delete(@agent_path[args->old_pid]);
