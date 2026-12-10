@@ -15,7 +15,7 @@ pub(super) fn entry() -> i32 {
     match run() {
         Ok(status) => status,
         Err(error) => {
-            eprintln!("ebpf-tracker-agent workload: {error}");
+            notice!("ebpf-tracker-agent workload: {error}");
             125
         }
     }
@@ -145,13 +145,13 @@ fn run() -> Result<i32, String> {
             let mut setup_error = [0u8; 4];
             let setup_failed = File::from(setup_read).read_exact(&mut setup_error).is_ok();
             if setup_failed {
-                eprintln!(
+                notice!(
                     "ebpf-tracker-agent: application privilege/process setup failed: {}",
                     io::Error::from_raw_os_error(i32::from_ne_bytes(setup_error))
                 );
                 125
             } else {
-                eprintln!("ebpf-tracker-agent: application could not start: {error}");
+                notice!("ebpf-tracker-agent: application could not start: {error}");
                 match error.kind() {
                     io::ErrorKind::NotFound => 127,
                     _ => 126,

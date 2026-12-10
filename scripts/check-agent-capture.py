@@ -84,8 +84,13 @@ require(totals["lost_events"] == missing,
         f"lost_events is {totals['lost_events']} but {missing} counted events have no record")
 stderr = (root / "stderr.log").read_text(errors="replace")
 incomplete = totals["lost_events"] > 0 or totals["untracked_tasks"] > 0
-require(("capture is incomplete" in stderr) == incomplete,
-        "the agent must warn on stderr exactly when its totals show a gap")
+if case == "stderr-gone":
+    # Nothing reads this agent's error output, so no line of its own can be in
+    # the log. The capture is then the only place that shows a gap.
+    require("ebpf-tracker-agent" not in stderr, "the agent must run without a readable error output")
+else:
+    require(("capture is incomplete" in stderr) == incomplete,
+            "the agent must warn on stderr exactly when its totals show a gap")
 
 app_pid = int((root / "data/app.pid").read_text())
 machine = (root / "data/machine.txt").read_text().strip()
@@ -194,6 +199,9 @@ elif case in ("burst", "burst-small-buffer"):
 elif case == "tasks":
     require(totals["untracked_tasks"] > 0 and "child tasks could not be tracked" in stderr,
             "children beyond the task table must be counted and reported")
+elif case == "stderr-gone":
+    require(totals["untracked_tasks"] > 0,
+            "children beyond the task table must be counted although the note on them could not be printed")
 else:
     require(False, "no checks are defined for this case")
 

@@ -84,7 +84,7 @@ kill only the test agent's own collector to require capture failure and workload
 shutdown. Captures and logs are retained for each case, and the test checks that
 the application process no longer exists.
 
-`scripts/test-agent-capture.sh` then traces five small workloads that a tracer
+`scripts/test-agent-capture.sh` then traces six small workloads that a tracer
 can get wrong, with the same image. It checks every record and the closing
 totals of each capture:
 
@@ -101,6 +101,9 @@ totals of each capture:
   requires the loss to be reported.
 - `tasks` starts more children than a deliberately small task table holds and
   requires the untracked ones to be counted.
+- `stderr-gone` does the same with an agent whose error output nobody reads,
+  so that no line the agent prints can be written. It requires the
+  application's exit status and a complete capture all the same.
 
 `capture/summary.json` records what each case measured, and
 `capture/host.json` the bpftrace release, CPU count and kernel it ran on. To

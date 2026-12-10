@@ -11,6 +11,7 @@ This file tracks notable repo changes in progress on this branch.
 - In-container agent: a program started by `exec` from a thread stays traced when the task table is full. The probe took a table entry for the process before it gave up the thread's old one, so another task could take the only free entry first. A process that still finds no entry is counted in `untracked_tasks`.
 - A `write` record keeps the size the program asked for when that is 2 GiB or more, in the in-container agent and in run mode. The probes printed the size with `%d`, for which bpftrace uses only the low 32 bits of a value, so such a size was recorded wrong or left out.
 - In-container agent: a capture that could not be finished because its volume filled up no longer ends in half a record. The volume took the first part of the record and refused the rest. That part is now removed again, so every line of such a capture can still be read.
+- In-container agent: a line that cannot be written to the agent's stderr no longer ends the agent. Once the program that read that output had gone, the agent ended with status 101: before it started the application, or after the run in place of the application's status. Such a line is now dropped. Each line is also written with one call, so the application's own output can no longer land in the middle of it.
 
 ### Changed
 
@@ -26,7 +27,7 @@ This file tracks notable repo changes in progress on this branch.
 
 ### Verification
 
-- Add `scripts/test-agent-capture.sh` to the in-container acceptance: five traced workloads cover the open family, exec results, hostile and undecodable names, a write size above 32 bits, concurrent threads, an exec from a thread, an event burst, the same burst while nothing reads it, and a full task table.
+- Add `scripts/test-agent-capture.sh` to the in-container acceptance: six traced workloads cover the open family, exec results, hostile and undecodable names, a write size above 32 bits, concurrent threads, an exec from a thread, an event burst, the same burst while nothing reads it, a full task table, and an agent whose error output nobody reads.
 - In-container agent: randomized reader tests build names from the bytes that frame a message or a field, pass them through bpftrace's JSON escaping for a signed and an unsigned `char`, and require every record back unchanged. Damaged collector output must be counted and skipped without stopping the reader.
 
 ## v0.2.0-alpha.5 - 2026-12-01

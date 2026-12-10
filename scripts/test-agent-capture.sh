@@ -22,8 +22,9 @@ Usage: bash scripts/test-agent-capture.sh --image <installed-fixture-image> --ou
 
 Checks what the agent records for: the open syscall family, exec results,
 background jobs, names that break a line format or are not UTF-8, an exec from
-a thread, concurrent threads, a burst that overflows the output buffer, and a
-full task table. With --agent the thread cases need rustc or --thread-cases.
+a thread, concurrent threads, a burst that overflows the output buffer, a
+full task table, and an agent whose error output nobody reads. With --agent
+the thread cases need rustc or --thread-cases.
 EOF
 }
 while [[ $# -gt 0 ]]; do
@@ -133,10 +134,16 @@ stall_agent() {
   signal_agent "${case_dir}" CONT
 }
 
-# [stall=yes] run_case <name> <expected exit> [NAME=value ...]
+# Starts the program in its arguments with an error output that nobody reads:
+# the write end of a pipe whose read end is already closed. The program keeps
+# the process ID, and every write to that output fails at once.
+unread_stderr='pipe(my $read, my $write) or die; close($read); open(STDERR, ">&", $write) or die; exec { $ARGV[0] } @ARGV; exit 126;'
+
+# [stall=yes] [unread=yes] run_case <name> <expected exit> [NAME=value ...]
 # The workload is read from stdin. It runs as the application, from its own
 # directory, so it can use relative paths that stay short on every host.
 # With stall=yes the agent is stopped while the workload makes its burst.
+# With unread=yes the agent starts with an error output that nobody reads.
 run_case() {
   local name="$1" expected="$2" actual stalling="" stalled=0
   shift 2
@@ -151,11 +158,17 @@ run_case() {
     invocation=(docker run --rm --name "${active_container}" --privileged --pid host)
     for assignment in "$@"; do invocation+=(--env "${assignment}"); done
     invocation+=(--mount "type=bind,src=${case_dir}/data,dst=/data"
-      --mount "type=bind,src=${case_dir}/traces,dst=/traces"
-      --entrypoint /usr/bin/ebpf-tracker-agent "${image}"
-      --app-user roots --output /traces/events.jsonl -- /bin/sh /data/workload.sh)
+      --mount "type=bind,src=${case_dir}/traces,dst=/traces")
+    if [[ -n "${unread:-}" ]]; then
+      invocation+=(--entrypoint /usr/bin/perl "${image}" -e "${unread_stderr}" -- /usr/bin/ebpf-tracker-agent)
+    else
+      invocation+=(--entrypoint /usr/bin/ebpf-tracker-agent "${image}")
+    fi
+    invocation+=(--app-user roots --output /traces/events.jsonl -- /bin/sh /data/workload.sh)
   else
-    invocation=(env "$@" "${agent}" --app-user "${app_user}"
+    invocation=(env "$@")
+    if [[ -n "${unread:-}" ]]; then invocation+=(perl -e "${unread_stderr}" --); fi
+    invocation+=("${agent}" --app-user "${app_user}"
       --output "${case_dir}/traces/events.jsonl" -- /bin/sh "${case_dir}/data/workload.sh")
   fi
   if [[ -n "${stall:-}" ]]; then
@@ -247,6 +260,18 @@ run_case tasks 0 BPFTRACE_MAP_KEYS_MAX=64 BPFTRACE_MAX_MAP_KEYS=64 <<'EOF'
 children=0
 while [ "${children}" -lt 200 ]; do sleep 3 & children=$((children + 1)); done
 wait
+EOF
+
+# Nobody reads this agent's error output, as when the program that collected
+# the log has gone. Each line the agent prints fails to be written: what
+# bpftrace says about the task limit on a release that renamed it, the start
+# of the application, and the note on the gap that this workload leaves. None
+# of that may change the run, its capture or its exit status.
+unread=yes run_case stderr-gone 6 BPFTRACE_MAP_KEYS_MAX=64 BPFTRACE_MAX_MAP_KEYS=64 <<'EOF'
+children=0
+while [ "${children}" -lt 100 ]; do sleep 2 & children=$((children + 1)); done
+wait
+exit 6
 EOF
 
 python3 - "${output_dir}" <<'PY'

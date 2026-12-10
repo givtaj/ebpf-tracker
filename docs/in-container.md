@@ -317,6 +317,11 @@ exit status stays the application's. The totals cover the syscalls that the
 probes hook, so they say nothing about activity outside
 [what a capture records](#what-a-capture-leaves-out).
 
+What the agent prints on stderr is for whoever reads the log. A line that
+cannot be written, because the program that collected the log has gone, is
+dropped: the run goes on, and the capture and the exit status stay as they
+are.
+
 To keep loss rare, the agent gives bpftrace a 16 MiB output buffer and room
 for 32,768 live tasks. bpftrace's own defaults are 64 pages per CPU and 4,096
 tasks. Bookworm's bpftrace 0.17 has one buffer per CPU, so the 16 MiB are
@@ -426,3 +431,8 @@ with it has these defects, and nothing in the file says so:
   first space, and a process whose name contains a field such as `errno=5`
   loses its events.
 - Once 4,096 tasks are alive, further children are not traced.
+- When the trace volume fills up, the capture can end in half a record, and
+  `ebpf-tracker-otel` refuses a file with a line that it cannot read.
+
+The alpha.5 agent also ends with status 101, without starting the
+application, when the program that read its stderr has gone.

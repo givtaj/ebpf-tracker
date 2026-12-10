@@ -112,7 +112,7 @@ pub(crate) fn run(options: Options) -> i32 {
     match run_inner(options) {
         Ok(status) => status,
         Err(error) => {
-            eprintln!("ebpf-tracker-agent: {error}");
+            notice!("ebpf-tracker-agent: {error}");
             125
         }
     }
@@ -255,7 +255,7 @@ fn run_inner(options: Options) -> Result<i32, String> {
                 .map_err(|error| format!("cannot write capture totals: {error}"))?;
         }
         for note in closing.notes {
-            eprintln!("ebpf-tracker-agent: {note}");
+            notice!("ebpf-tracker-agent: {note}");
         }
     }
     output
@@ -534,7 +534,7 @@ fn supervise(
                     match result {
                         Ok(()) => {
                             released = true;
-                            eprintln!(
+                            notice!(
                                 "ebpf-tracker-agent: tracing ready; starting non-root application"
                             );
                         }

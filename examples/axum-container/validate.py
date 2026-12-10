@@ -157,7 +157,7 @@ require({name: result["exit_code"] for name, result in lifecycle.items()} == {
 }, "required signal/collector-failure cases were not verified")
 require(all(result["app_reaped"] for result in lifecycle.values()), "lifecycle case left its app running")
 capture_cases = json.loads((root / "capture/summary.json").read_text())
-require(set(capture_cases) == {"names", "threads", "burst", "burst-small-buffer", "tasks"},
+require(set(capture_cases) == {"names", "threads", "burst", "burst-small-buffer", "tasks", "stderr-gone"},
         "required capture-accuracy cases were not verified")
 # The collector's release and the CPU count decide how much of a burst a
 # buffer holds, so the evidence has to say what the cases ran on.

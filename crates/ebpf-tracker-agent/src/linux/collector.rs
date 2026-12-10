@@ -82,15 +82,13 @@ impl Summary {
         self.unparsed_lines += 1;
         if self.unparsed_lines <= UNPARSED_SHOWN {
             let shown = &line[..line.len().min(UNPARSED_PREVIEW_BYTES)];
-            eprintln!(
+            notice!(
                 "ebpf-tracker-agent collector: unusable output: {}",
                 String::from_utf8_lossy(shown)
             );
         }
         if self.unparsed_lines == UNPARSED_SHOWN {
-            eprintln!(
-                "ebpf-tracker-agent collector: further unusable output is counted, not shown"
-            );
+            notice!("ebpf-tracker-agent collector: further unusable output is counted, not shown");
         }
     }
 
@@ -257,7 +255,7 @@ pub(super) fn read_diagnostics(reader: impl io::Read, sender: &mpsc::Sender<Coll
             Ok(_) => {
                 let text = line.trim_ascii_end();
                 if !text.is_empty() {
-                    eprintln!(
+                    notice!(
                         "ebpf-tracker-agent collector: {}",
                         String::from_utf8_lossy(text)
                     );
