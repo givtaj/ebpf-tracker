@@ -537,7 +537,7 @@ mod tests {
                 7,
                 b" file=/srv/half-\\uffffffc3",
             ),
-            event("write pid=7 bytes=5", "python3", ""),
+            event("write pid=7 return_value=5 fd=1", "python3", ""),
         ]
         .concat();
         let run = run(&input);
@@ -629,7 +629,11 @@ mod tests {
             printf(format!("{SCOPE}not-a-pid").as_bytes()),
             message("{\"type\": \"attached_probes\", \"data\": {\"probes\": 12}}"),
             message("   "),
-            event("connect pid=7 fd=9", "api", ""),
+            event(
+                "connect pid=7 return_value=0 fd=9 family=2 len=16 addr=2,0,0,0",
+                "api",
+                "",
+            ),
         ]
         .concat();
         let run = run(&input);
@@ -657,8 +661,8 @@ mod tests {
                 "dd",
                 " file=/dev/null",
             ),
-            event("write pid=7 bytes=1", "dd", ""),
-            event("write pid=7 bytes=1", "dd", ""),
+            event("write pid=7 return_value=1 fd=1", "dd", ""),
+            event("write pid=7 return_value=1 fd=1", "dd", ""),
             message("{\"type\": \"lost_events\", \"data\": {\"events\": 2}}"),
             message("{\"type\": \"lost_events\", \"data\": {\"events\": 1}}"),
             // Maps the probe clears, or does not own, are not totals.
@@ -734,7 +738,7 @@ mod tests {
     fn missing_or_stale_totals_are_not_written() {
         // The collector was killed: its maps never arrived.
         let killed = [
-            event("write pid=7 bytes=1", "dd", ""),
+            event("write pid=7 return_value=1 fd=1", "dd", ""),
             message("{\"type\": \"lost_events\", \"data\": {\"events\": 40}}"),
         ]
         .concat();
@@ -745,7 +749,11 @@ mod tests {
 
         // Maps printed in mid-run (bpftrace does that on SIGUSR1) stop being
         // the closing totals once another event follows them.
-        let stale = [totals(0), event("write pid=7 bytes=1", "dd", "")].concat();
+        let stale = [
+            totals(0),
+            event("write pid=7 return_value=1 fd=1", "dd", ""),
+        ]
+        .concat();
         let closing = run(&stale).summary.closing();
         assert!(closing.totals.is_empty());
         assert_eq!(closing.notes.len(), 1);
@@ -792,8 +800,8 @@ mod tests {
         let output = Mutex::new(OpenOptions::new().write(true).open("/dev/full").unwrap());
         let (sender, receiver) = mpsc::channel();
         let input = [
-            event("write pid=124 bytes=1", "api", ""),
-            event("write pid=124 bytes=1", "api", ""),
+            event("write pid=124 return_value=1 fd=1", "api", ""),
+            event("write pid=124 return_value=1 fd=1", "api", ""),
             totals(0),
         ]
         .concat();
@@ -987,17 +995,169 @@ mod tests {
                         record["errno"] = errno.into();
                     }
                     2 => {
-                        // Any size a program can ask for, up to 64 bits.
-                        let bytes = random.next() >> random.below(64);
-                        text.extend_from_slice(format!("write pid={pid} bytes={bytes}").as_bytes());
+                        // The bytes the kernel took, or a negative errno.
+                        let result = match random.below(3) {
+                            0 => -(1 + random.below(4095) as i64),
+                            1 => random.below(65536) as i64,
+                            _ => (random.next() >> (1 + random.below(63))) as i64,
+                        };
+                        let fd = random.next() as i32;
+                        // The probe prints the descriptor's 32 bits unsigned.
+                        text.extend_from_slice(
+                            format!("write pid={pid} return_value={result} fd={}", fd as u32)
+                                .as_bytes(),
+                        );
                         record["kind"] = "write".into();
-                        record["bytes"] = bytes.into();
+                        record["bytes"] = result.max(0).into();
+                        record["fd"] = fd.into();
+                        record["return_value"] = result.into();
+                        record["errno"] = (-result).max(0).into();
                     }
                     _ => {
+                        let result = -([0, 0, 2, 111, 115][random.below(5)] as i64);
                         let fd = random.next() as i32;
-                        text.extend_from_slice(format!("connect pid={pid} fd={fd}").as_bytes());
+                        text.extend_from_slice(
+                            format!("connect pid={pid} return_value={result} fd={}", fd as u32)
+                                .as_bytes(),
+                        );
                         record["kind"] = "connect".into();
                         record["fd"] = fd.into();
+                        record["return_value"] = result.into();
+                        record["errno"] = (-result).into();
+                        let port = random.next() as u16;
+                        let head = |family: u16, rest: [u8; 4]| {
+                            let (family, port) = (family.to_ne_bytes(), port.to_be_bytes());
+                            u64::from_ne_bytes([
+                                family[0], family[1], port[0], port[1], rest[0], rest[1], rest[2],
+                                rest[3],
+                            ])
+                        };
+                        match random.below(4) {
+                            0 => {
+                                let ip = (random.next() as u32).to_be_bytes();
+                                text.extend_from_slice(
+                                    format!(" family=2 len=16 addr={},0,0,0", head(2, ip))
+                                        .as_bytes(),
+                                );
+                                record["address"] =
+                                    format!("{}:{port}", std::net::Ipv4Addr::from(ip)).into();
+                            }
+                            1 => {
+                                let ip = ((random.next() as u128) << 64 | random.next() as u128)
+                                    .to_be_bytes();
+                                let scope = random.below(3) as u32;
+                                text.extend_from_slice(
+                                    format!(
+                                        " family=10 len=28 addr={},{},{},{scope}",
+                                        head(10, (random.next() as u32).to_be_bytes()),
+                                        u64::from_ne_bytes(ip[..8].try_into().unwrap()),
+                                        u64::from_ne_bytes(ip[8..].try_into().unwrap()),
+                                    )
+                                    .as_bytes(),
+                                );
+                                let ip = std::net::Ipv6Addr::from(ip);
+                                record["address"] = match scope {
+                                    0 => format!("[{ip}]:{port}"),
+                                    scope => format!("[{ip}%{scope}]:{port}"),
+                                }
+                                .into();
+                            }
+                            2 => {
+                                let family = 11 + random.below(40);
+                                text.extend_from_slice(
+                                    format!(
+                                        " family={family} len={} addr={},0,0,0",
+                                        random.below(129),
+                                        random.next()
+                                    )
+                                    .as_bytes(),
+                                );
+                                record["address"] = format!("family:{family}").into();
+                            }
+                            _ => {
+                                // A Unix socket. Its name is the program's
+                                // own choice and reaches the agent as
+                                // numbers: the 108 bytes after the family.
+                                let is_abstract = random.below(2);
+                                let mut name = random.name(106);
+                                let mut shown = name.clone();
+                                if is_abstract == 1 {
+                                    // An abstract name can hold zero bytes,
+                                    // which are shown as `@`.
+                                    for (byte, shown) in name.iter_mut().zip(&mut shown) {
+                                        if random.below(8) == 0 {
+                                            (*byte, *shown) = (0, b'@');
+                                        }
+                                    }
+                                } else if name.is_empty() {
+                                    // A path that starts with a zero byte
+                                    // would be an abstract name.
+                                    (name, shown) = (b"s".to_vec(), b"s".to_vec());
+                                }
+                                // A zero byte marks an abstract name. After
+                                // the name comes a closing zero byte or not,
+                                // then whatever the program's memory holds.
+                                let mut memory = vec![0u8; is_abstract];
+                                memory.extend_from_slice(&name);
+                                let mut length = 2 + memory.len();
+                                let closed = random.below(2) == 1;
+                                if closed {
+                                    memory.push(0);
+                                }
+                                while memory.len() < 108 {
+                                    memory.push(random.next() as u8);
+                                }
+                                // The length ends at the name. It may also
+                                // count the closing zero byte, which an
+                                // abstract name then includes, or cover the
+                                // whole structure, where a path still ends
+                                // at its zero byte.
+                                match random.below(3) {
+                                    0 if closed => {
+                                        length += 1;
+                                        shown.extend_from_slice(&b"@"[..is_abstract]);
+                                    }
+                                    1 if closed && is_abstract == 0 => length = 110,
+                                    _ => {}
+                                }
+                                let mut bytes = 1u16.to_ne_bytes().to_vec();
+                                bytes.extend_from_slice(&memory);
+                                // The probe reads no byte after the length:
+                                // the first eight bytes, thirteen runs of
+                                // eight counted back from the end, and three
+                                // short reads for fewer than eight bytes.
+                                let end = length.min(110);
+                                let run = |start: usize| {
+                                    u64::from_ne_bytes(bytes[start..start + 8].try_into().unwrap())
+                                };
+                                let pair = |start: usize| {
+                                    u64::from(u16::from_ne_bytes([bytes[start], bytes[start + 1]]))
+                                };
+                                let mut words = vec![if end >= 8 { run(0) } else { 0 }];
+                                words.extend((1..=13).map(|back| {
+                                    if end >= 8 * back {
+                                        run(end - 8 * back)
+                                    } else {
+                                        0
+                                    }
+                                }));
+                                words.push(if (4..8).contains(&end) { pair(2) } else { 0 });
+                                words.push(if (6..8).contains(&end) { pair(4) } else { 0 });
+                                words.push(if matches!(end, 3 | 5 | 7) {
+                                    bytes[end - 1].into()
+                                } else {
+                                    0
+                                });
+                                let words: Vec<String> = words.iter().map(u64::to_string).collect();
+                                text.extend_from_slice(
+                                    format!(" family=1 len={length} addr={}", words.join(","))
+                                        .as_bytes(),
+                                );
+                                let prefix = ["unix:", "unix:@"][is_abstract];
+                                record["address"] =
+                                    format!("{prefix}{}", String::from_utf8_lossy(&shown)).into();
+                            }
+                        }
                     }
                 }
                 text.extend_from_slice(b" comm=");
@@ -1045,8 +1205,17 @@ mod tests {
                 " file=/etc/missing",
             ),
             event("execve pid=7 return_value=0 errno=0", "sh", " file=/bin/sh"),
-            event("write pid=7 bytes=12", "sh", ""),
-            event("connect pid=7 fd=3", "sh", ""),
+            event("write pid=7 return_value=12 fd=1", "sh", ""),
+            event(
+                "connect pid=7 return_value=-111 fd=3 family=2 len=16 addr=2,0,0,0",
+                "sh",
+                "",
+            ),
+            event(
+                "connect pid=7 return_value=-2 fd=3 family=1 len=12 addr=8299974088973025281,30227152833048181,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0",
+                "sh",
+                "",
+            ),
             message("{\"type\": \"lost_events\", \"data\": {\"events\": 3}}"),
             message("{\"type\": \"map\", \"data\": {\"@agent_seen_open\": 2}}"),
         ];

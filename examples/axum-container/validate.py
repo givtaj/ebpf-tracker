@@ -104,8 +104,29 @@ require(any(record.get("kind") == "open_at" and record.get("file") == "/data/sta
         "primary application startup file open before worker creation")
 require(any(record.get("kind") == "write" and record.get("comm") == "axum-fixture"
             for record in app_events), "primary application thread write attempt")
-require(any(record.get("kind") == "connect" for record in app_events), "app PostgreSQL connect attempt")
-require(any(record.get("kind") == "write" for record in app_events), "app write attempt")
+# Writes and connects are recorded when they return: each carries its
+# descriptor and its result, a write the bytes the kernel took, and a connect
+# the address it went to.
+for record in syscalls:
+    if record["kind"] in ("write", "connect"):
+        result, error = record.get("return_value"), record.get("errno")
+        require(type(result) is int and type(error) is int and error == (0 if result >= 0 else -result)
+                and type(record.get("fd")) is int, f"a {record['kind']} must carry its descriptor and result")
+        if record["kind"] == "write":
+            require(record.get("bytes") == max(result, 0), "a write's size must be the bytes the kernel took")
+        else:
+            require(isinstance(record.get("address"), str) and record["address"], "a connect must carry its address")
+# The driver reaches PostgreSQL over TCP on port 5432, without blocking, so
+# the connect may still be in progress when it returns. What the driver then
+# sends goes out with a socket call, not with write(2), and must be recorded
+# on the same descriptor.
+database = [record for record in app_events
+            if record.get("kind") == "connect" and record["address"].endswith(":5432")]
+require(database and all(record["errno"] in (0, 115) for record in database),
+        "the PostgreSQL connect must be recorded with its address and result")
+require(any(record.get("kind") == "write" and record["bytes"] > 0 and record["fd"] == connect["fd"]
+            for connect in database for record in app_events),
+        "bytes sent to PostgreSQL must be recorded as writes on the connected socket")
 require(any(record.get("kind") == "open_at" and record.get("file") == "/data/route-marker.txt"
             for record in app_events), "known app file open")
 require(any(record.get("kind") == "open_at" and record.get("file") == "/data/descendant-marker.txt"
@@ -157,7 +178,7 @@ require({name: result["exit_code"] for name, result in lifecycle.items()} == {
 }, "required signal/collector-failure cases were not verified")
 require(all(result["app_reaped"] for result in lifecycle.values()), "lifecycle case left its app running")
 capture_cases = json.loads((root / "capture/summary.json").read_text())
-require(set(capture_cases) == {"names", "threads", "burst", "burst-small-buffer", "tasks", "stderr-gone"},
+require(set(capture_cases) == {"names", "threads", "sockets", "burst", "burst-small-buffer", "tasks", "stderr-gone"},
         "required capture-accuracy cases were not verified")
 # The collector's release and the CPU count decide how much of a burst a
 # buffer holds, so the evidence has to say what the cases ran on.

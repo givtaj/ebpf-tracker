@@ -84,7 +84,7 @@ kill only the test agent's own collector to require capture failure and workload
 shutdown. Captures and logs are retained for each case, and the test checks that
 the application process no longer exists.
 
-`scripts/test-agent-capture.sh` then traces six small workloads that a tracer
+`scripts/test-agent-capture.sh` then traces seven small workloads that a tracer
 can get wrong, with the same image. It checks every record and the closing
 totals of each capture:
 
@@ -95,6 +95,11 @@ totals of each capture:
 - `threads` lets eight threads alternate opens that succeed and fail, then
   replaces the process from a thread that is not its main thread. The image
   carries a small `thread-cases` helper for this.
+- `sockets` sends bytes with `write`, `pwrite64`, `writev`, `sendto` and
+  `sendmsg` and lets one write fail. It connects to IPv4, IPv6, Unix path,
+  abstract Unix and netlink addresses, among them a refused port, a connect
+  that is still in progress, a 100-byte path, a name that holds a zero byte
+  and eight names that end at the last byte of a memory page.
 - `burst` makes 300,000 one-byte writes in a row. `burst-small-buffer` repeats
   that with output buffers of eight pages while the agent is stopped, so that
   nothing reads the events and most of them are certain to be lost. It

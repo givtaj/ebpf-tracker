@@ -269,9 +269,13 @@ The four event kinds report process execution, file opens, writes, and connectio
 attempts for the launched process tree. Since alpha.4, in-container file-open records
 include return values and errno; alpha.3 and generic command captures leave these
 outcomes unknown. A successful open does not prove a successful read or write.
+The agent on `main` also records what each write or socket send returned and
+the address each connect was given. The published alpha.5 package and generic
+command captures record the size a `write` asked for and the descriptor of a
+connect, nothing more.
 The probes do not capture HTTP bodies,
-database contents, SQL statements, read/write completion, destination
-addresses, route names, request IDs, latency, or request-to-syscall causality.
+database contents, SQL statements, reads, route names, request IDs, latency,
+or request-to-syscall causality.
 
 ## Check that a capture is complete
 
@@ -370,12 +374,44 @@ front of a service that has to stay up.
 ## What a capture leaves out
 
 - **Syscalls.** The probes hook `execve`, the calls that open a file by path
-  (`open`, `openat`, `openat2` and `creat`, all recorded as `open_at`),
-  `write` and `connect`. Reads are not traced. Neither are `writev`,
-  `pwrite64`, `sendto` and `sendmsg`, so an HTTP response sent with one of
-  them leaves no `write` record. A `connect` record holds the file
-  descriptor, not the address. Operations submitted through `io_uring`, and
-  32-bit compatibility syscalls, never reach these probes.
+  (`open`, `openat`, `openat2` and `creat`, all recorded as `open_at`), the
+  calls that hand bytes to a descriptor (`write`, `pwrite64`, `writev`,
+  `pwritev`, `pwritev2`, `sendto` and `sendmsg`, all recorded as `write`) and
+  `connect`. Reads are not traced. Neither are `sendmmsg`, `sendfile`,
+  `splice` and `copy_file_range`, so bytes that leave through one of them
+  have no `write` record. Operations submitted through `io_uring`, and 32-bit
+  compatibility syscalls, never reach these probes. Neither does a call that
+  a seccomp filter of the application refuses: the kernel turns it away
+  before a probe sees it, so it has no record.
+- **Writes.** A `write` record describes one completed call. `fd` is the
+  descriptor, `return_value` is what the call returned, and `bytes` is the
+  number of bytes the kernel took: `0` for a failed call, and less than the
+  program offered when the kernel took only part. The size that was offered
+  is not recorded, nor is which of the seven calls it was, nor the
+  destination of a `sendto` or `sendmsg` on a socket that is not connected.
+  Records share a connection when they share `pid` and `fd`. The capture does
+  not say when a descriptor was closed, reused, duplicated or inherited.
+- **Connects.** A `connect` record describes one completed call. `address` is
+  the address the program passed: `127.0.0.1:5432`, `[2001:db8::1]:443`,
+  `unix:/run/app.sock`, or `unix:@name` for a name in the abstract namespace,
+  where each zero byte shows as `@`. An IPv6 scope is shown as its number, as
+  in `[fe80::1%2]:443`. Any other family is recorded as `family:<number>`,
+  and so is an IPv4 or IPv6 address that the length the program passed does
+  not cover. A host name is resolved before `connect` is called, so the
+  record holds the address and never the name. A connect that does not wait
+  returns `-115` (`EINPROGRESS`), and the capture has no record of that
+  connection being made or refused later. Connections that a server accepts
+  are not recorded.
+- **Paths and addresses in memory.** The path of an open or of a failed exec
+  and the address of a connect are read from the program's memory when the
+  call returns. A program that changes that memory from another thread while
+  the call runs is recorded with the changed bytes, which need not be the
+  ones the kernel used.
+- **Interrupted calls.** A record holds the result the kernel reported when
+  the call returned. For a call that a signal interrupted before it did
+  anything, that is an internal result between `-512` and `-516`. The program
+  sees `EINTR` in its place, or nothing at all when the kernel runs the call
+  again. A call that is run again has a second record with its final result.
 - **Exec.** An `execve` record describes one completed call. After a
   successful exec, `comm` is the new program's name, `file` is the path that
   was executed and `return_value` is `0`. A failed exec keeps the caller's
@@ -424,6 +460,11 @@ with it has these defects, and nothing in the file says so:
 - An `execve` record names the calling program, without a path or a result.
 - A write that asks for 2 GiB or more is recorded with a wrong size or without
   one, because the probe printed only the low 32 bits of the size.
+- A `write` record holds the size the program asked for, whatever the call
+  returned, and no descriptor. Only `write` itself is traced: bytes sent with
+  `writev`, `pwrite64`, `sendto` or `sendmsg` have no record. The database
+  client of the Axum fixture sends that way. A `connect` record holds the
+  descriptor, without the address or the result.
 - The first open in a newly forked child can be recorded with an empty path.
   Background jobs of a shell are a common case.
 - A newline in a path ends its record early. The rest of the path is read as

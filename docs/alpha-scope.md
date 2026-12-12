@@ -90,11 +90,20 @@ From alpha.4 onward, in-container `open_at` events record completed opens, inclu
 signed return value and numeric errno (zero on success). They do not establish
 that file contents were read, or which HTTP request caused the operation.
 Older captures and other collectors omit these fields: their outcomes are
-unknown. Other event kinds record syscall entry; on `main`, an `execve` event
-records the completed call instead. Write counts are
-the bytes requested through `write(2)` alone, not throughput: data sent with
-`writev`, `sendto` or `sendmsg` is not recorded. Connections contain a file
-descriptor, not a destination. There is no HTTP method, route, request ID,
+unknown. Other event kinds record syscall entry in the published packages
+and in run mode. There, write counts are the bytes requested through
+`write(2)` alone, not throughput: data sent with `writev`, `sendto` or
+`sendmsg` is not recorded. Connections contain a file descriptor, not a
+destination.
+
+On `main`, every event of the in-container agent records a completed call. A
+`write` event covers `write`, `pwrite64`, `writev`, `pwritev`, `pwritev2`,
+`sendto` and `sendmsg`, and holds the descriptor, the result and the bytes
+the kernel took. A `connect` event holds the address the program passed and
+the result. Reads are not recorded, nor are bytes moved with `sendmmsg`,
+`sendfile`, `splice` or `io_uring`, nor connections that a server accepts.
+
+There is no HTTP method, route, request ID,
 duration, SQL statement, or per-request causal relationship. Timestamps
 reflect parser receipt. Bookworm's bpftrace cuts paths at 63 bytes. Async
 workloads may use pooled connections or other syscalls outside these probes.

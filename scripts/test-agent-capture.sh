@@ -22,9 +22,10 @@ Usage: bash scripts/test-agent-capture.sh --image <installed-fixture-image> --ou
 
 Checks what the agent records for: the open syscall family, exec results,
 background jobs, names that break a line format or are not UTF-8, an exec from
-a thread, concurrent threads, a burst that overflows the output buffer, a
-full task table, and an agent whose error output nobody reads. With --agent
-the thread cases need rustc or --thread-cases.
+a thread, concurrent threads, socket sends and connect addresses, a burst that
+overflows the output buffer, a full task table, and an agent whose error
+output nobody reads. With --agent the thread cases need rustc or
+--thread-cases.
 EOF
 }
 while [[ $# -gt 0 ]]; do
@@ -224,8 +225,8 @@ perl -e '$0 = "x file=/etc/x"; open(my $f, "<", "by-file-name.txt");'
 # Names that are not UTF-8: Latin-1, and a character cut by the path limit.
 perl -e 'open(my $f, "<", "caf\xe9.txt");'
 perl -e 'open(my $f, "<", ("a" x 62) . "\xc3\xa9tail");'
-# A write that asks for more than 32 bits can count. /dev/null takes what the
-# kernel allows in one call and never reads the buffer.
+# A write that asks for 5 GiB. /dev/null takes what the kernel allows in one
+# call, a little under 2 GiB, and never reads the buffer.
 perl -e 'my $write = `uname -m` =~ /x86_64/ ? 1 : 64; open(my $null, ">", "/dev/null"); my $byte = "x"; syscall($write, fileno($null), $byte, 5 * 2**30);'
 : > names-complete.txt
 exit 7
@@ -240,6 +241,105 @@ EOF
 else
   printf 'agent capture: SKIP: threads (needs rustc or --thread-cases)\n'
 fi
+
+# Socket sends and connects. Each call is made directly, with a size or an
+# address that identifies it, so the check can tell them apart.
+run_case sockets 0 <<'EOF'
+perl -e '
+my ($write, $pwrite, $writev, $connect, $sendmsg) =
+  `uname -m` =~ /x86_64/ ? (1, 18, 20, 42, 46) : (64, 68, 66, 203, 211);
+sub ipv4 { pack("S n C4 x8", 2, $_[0], 127, 0, 0, 1) }
+# A name declared with "my" exists from the next statement on, so every
+# socket is made in a statement of its own.
+sub stream { socket(my $socket, $_[0], 1 | ($_[1] // 0), 0) or die "socket: $!"; $socket }
+
+# A TCP listener on a port the kernel picks. Connections wait in its backlog.
+my $listener = stream(2);
+bind($listener, ipv4(0)) and listen($listener, 8) or die "listen: $!";
+my $port = (unpack("S n", getsockname($listener)))[1];
+print $port;
+
+# One connection, and every call that can send bytes on it.
+my $tcp = stream(2);
+connect($tcp, ipv4($port)) or die "connect: $!";
+send($tcp, "s" x 11, 0) == 11 or die "send: $!";
+my ($one, $two) = ("m" x 13, "M" x 17);
+my $vector = pack("P Q P Q", $one, 13, $two, 17);
+my $message = pack("Q l x4 P Q Q Q L x4", 0, 0, $vector, 2, 0, 0, 0);
+syscall($sendmsg, fileno($tcp), $message, 0) == 30 or die "sendmsg: $!";
+($one, $two) = ("v" x 19, "V" x 23);
+$vector = pack("P Q P Q", $one, 19, $two, 23);
+syscall($writev, fileno($tcp), $vector, 2) == 42 or die "writev: $!";
+syswrite($tcp, "w" x 29) == 29 or die "write: $!";
+# A datagram with its destination, a write at an offset, and a write that fails.
+socket(my $udp, 2, 2, 0) or die "socket: $!";
+send($udp, "u" x 31, 0, ipv4(9)) == 31 or die "sendto: $!";
+open(my $file, ">", "pwrite.txt") or die "open: $!";
+my $block = "p" x 37;
+syscall($pwrite, fileno($file), $block, 37, 3) == 37 or die "pwrite: $!";
+syscall($write, 987, $block, 1) == -1 or die "a write to a closed descriptor succeeded";
+
+# Connects that do not succeed: refused, still in progress, and an IPv6
+# address, passed on an IPv4 socket so that it needs no IPv6 on the host.
+my $refused = stream(2);
+connect($refused, ipv4(1)) and die "port 1 accepted a connection";
+my $pending = stream(2, 2048);
+connect($pending, ipv4($port));
+my $six = stream(2);
+connect($six, pack("S n N n8 L", 10, 4321, 0, 0x2001, 0xdb8, 0, 0, 0, 1, 2, 3, 7)) and die "IPv6 on an IPv4 socket";
+
+# Unix sockets: a path, the same path passed without its closing zero byte and
+# with other bytes after it, and a path of 100 bytes, which is more than a
+# string of bpftrace 0.17 holds.
+my $unix = stream(1);
+bind($unix, pack("S a*", 1, "listen.sock\0")) and listen($unix, 8) or die "unix: $!";
+my $path = stream(1);
+connect($path, pack("S a*", 1, "listen.sock\0")) or die "unix connect: $!";
+my $cut = stream(1);
+my $unterminated = pack("S a*", 1, "listen.sockNOT-THE-NAME");
+syscall($connect, fileno($cut), $unterminated, 13) == 0 or die "unterminated unix connect: $!";
+my $long = stream(1);
+bind($long, pack("S a*", 1, ("l" x 100) . "\0")) and listen($long, 8) or die "long unix path: $!";
+my $far = stream(1);
+connect($far, pack("S a*", 1, ("l" x 100) . "\0")) or die "long unix connect: $!";
+# Names that end where readable memory ends, passed without a closing zero
+# byte: the page after them cannot be read. A tracer that reads past such an
+# address loses the end of the name, because a read that runs into that page
+# fails as a whole. The names are one to six bytes, a few words, and the
+# longest a path can be.
+my ($read, $mmap, $mprotect) = `uname -m` =~ /x86_64/ ? (0, 9, 10) : (63, 222, 226);
+my $size = `getconf PAGESIZE` + 0;
+my $page = syscall($mmap, 0, 2 * $size, 3, 0x22, -1, 0);
+$page > 0 && syscall($mprotect, $page + $size, $size, 0) == 0 or die "guard page: $!";
+sub at_edge {
+  my $where = $page + $size - length($_[0]);
+  pipe(my $out, my $in) or die "pipe: $!";
+  syswrite($in, $_[0]) == length($_[0]) or die "pipe: $!";
+  syscall($read, fileno($out), $where, length($_[0])) == length($_[0]) or die "read: $!";
+  $where
+}
+for my $name ("e", "ed", "edg", "edge", "edge-", "edge-o", "edge-of-page.sock", "E" x 108) {
+  my $listener = stream(1);
+  bind($listener, pack("S a*", 1, $name)) and listen($listener, 8) or die "bind $name: $!";
+  my $client = stream(1);
+  my $address = pack("S a*", 1, $name);
+  syscall($connect, fileno($client), at_edge($address), length($address)) == 0 or die "connect $name: $!";
+}
+# Names in the abstract namespace: one of plain text, and one with a zero byte
+# in it, which is part of the name there.
+my $named = stream(1);
+bind($named, pack("S x a*", 1, "capture-$$")) and listen($named, 8) or die "abstract: $!";
+my $abstract = stream(1);
+connect($abstract, pack("S x a*", 1, "capture-$$")) or die "abstract connect: $!";
+my $binary = stream(1);
+bind($binary, pack("S x a*", 1, "zero\0byte-$$")) and listen($binary, 8) or die "abstract with a zero byte: $!";
+my $exact = stream(1);
+connect($exact, pack("S x a*", 1, "zero\0byte-$$")) or die "connect to a name with a zero byte: $!";
+# A family the agent does not decode: it is named, not guessed at.
+socket(my $netlink, 16, 3, 0) or die "netlink: $!";
+connect($netlink, pack("S S L L", 16, 0, 0, 0)) or die "netlink connect: $!";
+' > tcp-port.txt || exit 92
+EOF
 
 # More events at once than bpftrace's default output buffer holds.
 run_case burst 0 <<'EOF'

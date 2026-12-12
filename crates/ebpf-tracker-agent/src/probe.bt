@@ -1,12 +1,19 @@
 // Probe for the in-container agent. bpftrace runs it with `-f json`, so each
 // printf below reaches the agent as one message whose text has this shape:
 //
-//   <kind> pid=<n> [return_value=<n> errno=<n>] [bytes=<n>] [fd=<n>] comm=<15 bytes>[ file=<path>]
+//   <kind> pid=<n> [<name>=<n> ...] comm=<15 bytes>[ file=<path>]
 //
 // Numbers come first, the process name is padded to the kernel's 15 bytes and
 // the path comes last, so no text chosen by the traced program can move,
-// add or overwrite a field. The agent appends one copy of probe-open.bt for
-// each file-open syscall this kernel offers.
+// add or overwrite a field. A socket address is sent as numbers as well, a
+// Unix socket name included. The agent appends one copy of probe-open.bt for
+// each file-open syscall this kernel offers, and one copy of probe-write.bt
+// for each syscall that sends bytes to a descriptor.
+//
+// A call is reported when it returns. What its exit probe needs from the
+// entry is kept per thread in @agent_pending: the low byte says which kind of
+// call is in flight (1 open, 2 exec, 3 connect, 4 write), and for the last
+// two the bits above it hold the descriptor.
 
 BEGIN
 {
@@ -33,6 +40,7 @@ tracepoint:sched:sched_process_exit
 {
   delete(@agent_pending[tid]);
   delete(@agent_path[tid]);
+  delete(@agent_addr[tid]);
   delete(@agent_tids[tid]);
 }
 
@@ -93,25 +101,96 @@ tracepoint:syscalls:sys_exit_execve
 // an event whose output record was dropped. The agent compares them with the
 // records it wrote and reports the difference.
 
-tracepoint:syscalls:sys_enter_write
-/@agent_tids[tid] && pid != cpid/
-{
-  // The size is a 64-bit number. bpftrace prints only the low 32 bits of a
-  // value for a plain %d, so a request of 2 GiB or more needs %lu.
-  printf("write pid=%d bytes=%lu comm=%-15s\n", pid, args->count, comm);
-  @agent_seen_write = count();
-}
-
 tracepoint:syscalls:sys_enter_connect
 /@agent_tids[tid] && pid != cpid/
 {
-  printf("connect pid=%d fd=%d comm=%-15s\n", pid, args->fd, comm);
+  // Keep only the pointer, as for a path: the address is read when the call
+  // returns. The length and the descriptor travel in the pending entry. A
+  // length that does not fit its 16 bits is one the kernel refuses anyway.
+  @agent_addr[tid] = (uint64)args->uservaddr;
+  $len = (uint64)args->addrlen;
+  if ($len > 0xffff) {
+    $len = 0xffff;
+  }
+  @agent_pending[tid] = (int64)(($len << 40) | (((uint64)args->fd & 0xffffffff) << 8) | 3);
+}
+
+tracepoint:syscalls:sys_exit_connect
+/@agent_tids[tid] && pid != cpid && (@agent_pending[tid] & 0xff) == 3/
+{
+  $state = @agent_pending[tid];
+  $len = ($state >> 40) & 0xffff;
+  $fd = ($state >> 8) & 0xffffffff;
+  $addr = @agent_addr[tid];
+  // The agent takes the address apart. It gets the bytes of the socket
+  // address as numbers, in this machine's byte order. Apart from the two
+  // bytes of the family, only bytes that the length covers are read. A read
+  // that reaches past them can run into memory that is not mapped. It then
+  // fails as a whole, and the bytes in front of the gap are lost with it.
+  $family = (uint64)*(uint16 *)uptr($addr);
+  // The first eight bytes hold the family, the port and an IPv4 address.
+  $a = (uint64)0;
+  if ($len >= 8) {
+    $a = *(uint64 *)uptr($addr);
+  }
+  if ($family == 1) {
+    // AF_UNIX: a path, or a name in the abstract namespace, which can hold
+    // any byte. A name that travels as numbers is exact, has no length limit
+    // of the collector's and cannot be taken for a field.
+    //
+    // The address ends where the length says, or after the 110 bytes of a
+    // sockaddr_un. It is sent as its first eight bytes and thirteen more
+    // runs of eight bytes, each counted back from the end, so that every
+    // read stays inside it. An address shorter than eight bytes is sent as
+    // bytes 2 and 3, bytes 4 and 5, and its last byte when the length is
+    // odd. A number whose bytes the address does not have is 0.
+    //
+    // The end is the program's own number, like the address. Marked as
+    // such, it is added to the address without a warning from bpftrace 0.25.
+    $end = uptr((uint64)($len > 110 ? 110 : $len));
+    printf("connect pid=%d return_value=%ld fd=%d family=1 len=%d addr=%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu comm=%-15s\n",
+      pid, args->ret, $fd, $len, $a,
+      $end >= 8 ? *(uint64 *)uptr($addr + $end - 8) : (uint64)0,
+      $end >= 16 ? *(uint64 *)uptr($addr + $end - 16) : (uint64)0,
+      $end >= 24 ? *(uint64 *)uptr($addr + $end - 24) : (uint64)0,
+      $end >= 32 ? *(uint64 *)uptr($addr + $end - 32) : (uint64)0,
+      $end >= 40 ? *(uint64 *)uptr($addr + $end - 40) : (uint64)0,
+      $end >= 48 ? *(uint64 *)uptr($addr + $end - 48) : (uint64)0,
+      $end >= 56 ? *(uint64 *)uptr($addr + $end - 56) : (uint64)0,
+      $end >= 64 ? *(uint64 *)uptr($addr + $end - 64) : (uint64)0,
+      $end >= 72 ? *(uint64 *)uptr($addr + $end - 72) : (uint64)0,
+      $end >= 80 ? *(uint64 *)uptr($addr + $end - 80) : (uint64)0,
+      $end >= 88 ? *(uint64 *)uptr($addr + $end - 88) : (uint64)0,
+      $end >= 96 ? *(uint64 *)uptr($addr + $end - 96) : (uint64)0,
+      $end >= 104 ? *(uint64 *)uptr($addr + $end - 104) : (uint64)0,
+      ($end >= 4 && $end < 8) ? (uint64)*(uint16 *)uptr($addr + 2) : (uint64)0,
+      ($end >= 6 && $end < 8) ? (uint64)*(uint16 *)uptr($addr + 4) : (uint64)0,
+      ($end == 3 || $end == 5 || $end == 7) ? (uint64)*(uint8 *)uptr($addr + $end - 1) : (uint64)0,
+      comm);
+  } else {
+    // An IPv6 address is bytes 8 to 23 and its scope the four bytes after.
+    // They are read only when the length the program passed covers them.
+    $b = (uint64)0;
+    $c = (uint64)0;
+    $d = (uint64)0;
+    if ($family == 10 && $len >= 24) {
+      $b = *(uint64 *)uptr($addr + 8);
+      $c = *(uint64 *)uptr($addr + 16);
+    }
+    if ($family == 10 && $len >= 28) {
+      $d = (uint64)*(uint32 *)uptr($addr + 24);
+    }
+    printf("connect pid=%d return_value=%ld fd=%d family=%d len=%d addr=%lu,%lu,%lu,%lu comm=%-15s\n", pid, args->ret, $fd, $family, $len, $a, $b, $c, $d, comm);
+  }
   @agent_seen_connect = count();
+  delete(@agent_pending[tid]);
+  delete(@agent_addr[tid]);
 }
 
 END
 {
   clear(@agent_pending);
   clear(@agent_path);
+  clear(@agent_addr);
   clear(@agent_tids);
 }
