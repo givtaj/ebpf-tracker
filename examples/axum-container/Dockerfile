@@ -14,6 +14,8 @@ RUN apt-get update \
     && mkdir -p /data /traces \
     && chown roots:roots /data
 COPY --from=builder /build/target/release/axum-container-fixture /usr/local/bin/axum-fixture
+# Thread behaviour for scripts/test-agent-capture.sh; the API never runs it.
+COPY --from=builder /build/target/release/thread-cases /usr/local/bin/thread-cases
 WORKDIR /data
 # The tracer starts as root. It drops all app credentials/capabilities before exec.
 ENTRYPOINT ["/usr/bin/ebpf-tracker-agent", "--app-user", "roots", "--output", "/traces/events.jsonl", "--"]

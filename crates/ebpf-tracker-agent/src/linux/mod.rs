@@ -1,14 +1,16 @@
+mod bpftrace;
+mod collector;
 mod kernel;
 mod permissions;
 mod tracefs;
 mod workload;
 
 use crate::options::Options;
-use ebpf_tracker_events::{stream_record_for_line, StreamRecord};
+use ebpf_tracker_events::StreamRecord;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{symlink, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
@@ -17,13 +19,38 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const INTERNAL_CONFIG: &str = "EBPF_TRACKER_AGENT_INTERNAL_CONFIG";
 const READY: &str = "__EBPF_TRACKER_AGENT_READY__";
 const SCOPE: &str = "__EBPF_TRACKER_AGENT_SCOPE__";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(20);
+/// How long the collector may take to finish once the workload has ended.
+///
+/// It ends by itself then: it detaches its probes, delivers the events it
+/// still holds and prints its totals. An interrupt cuts that delivery short
+/// and whatever is left is reported as lost, so one is sent only at a
+/// deadline, never to hurry a collector that is on its way out.
+#[derive(Clone, Copy)]
+struct FlushPolicy {
+    /// After a workload that ended by itself, counted from its end.
+    limit: Duration,
+    /// After a stop request or a failure, counted from the end of the
+    /// application's shutdown timeout. A stop has an outside deadline:
+    /// Docker kills the container when its grace period runs out.
+    limit_stopping: Duration,
+    /// How long an interrupted collector has to exit before it is killed.
+    kill: Duration,
+}
+/// With these values a stop request is over within the shutdown timeout plus
+/// seven seconds: 17 with the default timeout, inside the 20-second grace
+/// period that docs/in-container.md asks for.
+const FLUSH: FlushPolicy = FlushPolicy {
+    limit: Duration::from_secs(30),
+    limit_stopping: Duration::from_secs(4),
+    kill: Duration::from_secs(3),
+};
 static SIGNAL: AtomicI32 = AtomicI32::new(0);
 #[cfg(test)]
 static PROCESS_TESTS: Mutex<()> = Mutex::new(());
@@ -37,6 +64,10 @@ struct HelperConfig {
     stdout_fd: i32,
     stderr_fd: i32,
     command: Vec<String>,
+    /// Variables the agent set for the collector. They are not part of the
+    /// application's environment and are removed before it starts.
+    #[serde(default)]
+    collector_env: Vec<String>,
 }
 
 struct RunDirectory {
@@ -81,7 +112,7 @@ pub(crate) fn run(options: Options) -> i32 {
     match run_inner(options) {
         Ok(status) => status,
         Err(error) => {
-            eprintln!("ebpf-tracker-agent: {error}");
+            notice!("ebpf-tracker-agent: {error}");
             125
         }
     }
@@ -98,7 +129,13 @@ fn run_inner(options: Options) -> Result<i32, String> {
     if last_capability > 63 {
         return Err("this kernel capability range is not supported by this alpha".into());
     }
-    let _tracing_mounts = tracefs::prepare()?;
+    let tracing = tracefs::prepare()?;
+    let version = bpftrace::detect_version().map_err(collector_missing)?;
+    let settings = bpftrace::settings(
+        version,
+        &bpftrace::Host::current(kernel::has_ring_buffer()),
+        |name| std::env::var_os(name),
+    );
     let _signals = SignalGuard::install()
         .map_err(|error| format!("cannot install supervisor signal handlers: {error}"))?;
     if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } < 0 {
@@ -128,6 +165,11 @@ fn run_inner(options: Options) -> Result<i32, String> {
         stdout_fd: stdout.as_raw_fd(),
         stderr_fd: stderr.as_raw_fd(),
         command: options.command,
+        collector_env: settings
+            .env
+            .iter()
+            .map(|(name, _)| (*name).to_owned())
+            .collect(),
     };
     let config_path = directory.path.join("config.json");
     write_private(
@@ -136,7 +178,8 @@ fn run_inner(options: Options) -> Result<i32, String> {
     )
     .map_err(|error| format!("cannot prepare workload configuration: {error}"))?;
     let probe = directory.path.join("probe.bt");
-    write_private(&probe, include_bytes!("../probe.bt"))
+    let script = bpftrace::script(|syscall| tracing.has_syscall(syscall));
+    write_private(&probe, script.as_bytes())
         .map_err(|error| format!("cannot prepare scoped probe: {error}"))?;
     let helper = directory.path.join("workload-helper");
     symlink(
@@ -145,13 +188,14 @@ fn run_inner(options: Options) -> Result<i32, String> {
     )
     .map_err(|error| format!("cannot prepare workload helper: {error}"))?;
 
-    let mut command = Command::new("/usr/bin/bpftrace");
+    let mut command = Command::new(bpftrace::PROGRAM);
     command
-        .args(["-q", "-B", "line"])
+        .args(["-q", "-B", "line", "-f", "json"])
         .arg(&probe)
         .arg("-c")
         .arg(&helper)
         .env(INTERNAL_CONFIG, &config_path)
+        .envs(settings.env.iter().map(|(name, value)| (name, value)))
         .stdin(Stdio::inherit())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -163,27 +207,18 @@ fn run_inner(options: Options) -> Result<i32, String> {
             Ok(())
         });
     }
-    let mut collector = command.spawn().map_err(|error| format!("cannot start /usr/bin/bpftrace: {error}; install the Bookworm runtime package and grant tracing permissions"))?;
+    let mut collector = command.spawn().map_err(collector_missing)?;
     let collector_pid = collector.id() as i32;
     let collector_stdout = collector.stdout.take().expect("piped collector stdout");
     let collector_stderr = collector.stderr.take().expect("piped collector stderr");
     let (sender, receiver) = mpsc::channel();
     let event_sender = sender.clone();
     let capture = Arc::clone(&output);
-    let out_thread = thread::spawn(move || read_collector(collector_stdout, capture, event_sender));
-    let err_thread = thread::spawn(move || {
-        for line in BufReader::new(collector_stderr).lines() {
-            match line {
-                Ok(line) => eprintln!("ebpf-tracker-agent collector: {line}"),
-                Err(error) => {
-                    let _ = sender.send(CollectorEvent::Error(format!(
-                        "collector diagnostics failed: {error}"
-                    )));
-                    break;
-                }
-            }
-        }
+    let cut_paths = settings.cut_paths;
+    let out_thread = thread::spawn(move || {
+        collector::read_collector(collector_stdout, &capture, &event_sender, &cut_paths)
     });
+    let err_thread = thread::spawn(move || collector::read_diagnostics(collector_stderr, &sender));
     let result = supervise(
         collector_pid,
         &directory.path,
@@ -191,17 +226,36 @@ fn run_inner(options: Options) -> Result<i32, String> {
         &output,
         Duration::from_secs(options.shutdown_timeout),
         STARTUP_TIMEOUT,
+        FLUSH,
     );
     let out_result = out_thread.join();
     let err_result = err_thread.join();
-    if out_result.is_err() || err_result.is_err() {
+    let (Ok(summary), Ok(())) = (out_result, err_result) else {
         return Err("collector output thread failed".into());
-    }
+    };
     // The reader may report its final write error after waitpid observes the
     // collector exit. Joining closes that race before accepting the capture.
     for event in receiver.try_iter() {
         if let CollectorEvent::Error(error) = event {
             return Err(error);
+        }
+    }
+    // The collector prints its kernel-side totals last, so they can only be
+    // compared with the records once its output has been read to the end.
+    // A run that never started its workload has nothing to close.
+    if directory.path.join("go").is_file() {
+        let closing = summary.closing();
+        for (metric, value) in closing.totals {
+            let record = StreamRecord::Aggregate {
+                timestamp_unix_ms: collector::timestamp_unix_ms(),
+                metric: metric.into(),
+                value,
+            };
+            write_record(&output, &record)
+                .map_err(|error| format!("cannot write capture totals: {error}"))?;
+        }
+        for note in closing.notes {
+            notice!("ebpf-tracker-agent: {note}");
         }
     }
     output
@@ -210,6 +264,13 @@ fn run_inner(options: Options) -> Result<i32, String> {
         .sync_all()
         .map_err(|error| format!("cannot flush capture: {error}"))?;
     result
+}
+
+fn collector_missing(error: io::Error) -> String {
+    format!(
+        "cannot start {}: {error}; install the Bookworm runtime package and grant tracing permissions",
+        bpftrace::PROGRAM
+    )
 }
 
 fn inherited_descriptor(fd: i32) -> io::Result<OwnedFd> {
@@ -247,66 +308,75 @@ fn optional_number(path: &Path) -> Result<Option<i32>, String> {
     }
 }
 
+#[derive(Debug)]
 enum CollectorEvent {
     Ready,
     Scope(i32),
     Error(String),
 }
 
-fn read_collector(
-    reader: impl io::Read,
-    output: Arc<Mutex<File>>,
-    sender: mpsc::Sender<CollectorEvent>,
-) {
-    for line in BufReader::new(reader).lines() {
-        let line = match line {
-            Ok(line) => line,
-            Err(error) => {
-                let _ = sender.send(CollectorEvent::Error(format!(
-                    "collector stream failed: {error}"
-                )));
-                return;
-            }
-        };
-        if line == READY {
-            let _ = sender.send(CollectorEvent::Ready);
-            continue;
-        }
-        if let Some(pid) = line
-            .strip_prefix(SCOPE)
-            .and_then(|value| value.parse::<i32>().ok())
-        {
-            let _ = sender.send(CollectorEvent::Scope(pid));
-            continue;
-        }
-        if let Some(record) = stream_record_for_line(&line) {
-            if let Err(error) = write_record(&output, &record) {
-                let _ = sender.send(CollectorEvent::Error(format!(
-                    "cannot write capture: {error}"
-                )));
-                return;
-            }
-        } else if !line.trim().is_empty() {
-            eprintln!("ebpf-tracker-agent collector: {line}");
-        }
+fn write_record(output: &Mutex<File>, record: &StreamRecord) -> io::Result<()> {
+    // One write per record, so a busy trace does not spend a system call on
+    // every JSON token.
+    let mut line = serde_json::to_vec(record)?;
+    line.push(b'\n');
+    let mut capture = output
+        .lock()
+        .map_err(|_| io::Error::other("capture writer lock failed"))?;
+    append_whole(&mut *capture, &line)
+}
+
+/// A capture file as `append_whole` needs it: it is written at its end, and
+/// what a failed write left there can be cut off again.
+trait Capture: Write {
+    /// Where the next write lands.
+    fn position(&mut self) -> io::Result<u64>;
+    /// Ends the capture at `end`, and lets the next write land there.
+    fn end_at(&mut self, end: u64) -> io::Result<()>;
+}
+
+impl Capture for File {
+    fn position(&mut self) -> io::Result<u64> {
+        self.stream_position()
+    }
+
+    fn end_at(&mut self, end: u64) -> io::Result<()> {
+        self.set_len(end)?;
+        self.seek(SeekFrom::Start(end)).map(drop)
     }
 }
 
-fn write_record(output: &Mutex<File>, record: &StreamRecord) -> io::Result<()> {
-    let mut file = output
-        .lock()
-        .map_err(|_| io::Error::other("capture writer lock failed"))?;
-    serde_json::to_writer(&mut *file, record)?;
-    file.write_all(b"\n")?;
-    file.flush()
+/// Appends one record, or none of it. A volume that fills up takes the first
+/// part of a write and refuses the rest. That part is cut off again, so a
+/// capture that could not be finished still ends with a complete record. The
+/// error returned is the one that stopped the write.
+fn append_whole(capture: &mut impl Capture, line: &[u8]) -> io::Result<()> {
+    let mut written = 0;
+    let error = loop {
+        match capture.write(&line[written..]) {
+            Ok(0) => break io::Error::from(io::ErrorKind::WriteZero),
+            Ok(count) => {
+                written += count;
+                if written >= line.len() {
+                    return Ok(());
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => break error,
+        }
+    };
+    if written > 0 {
+        // If this fails as well, the first error still says what happened.
+        let _ = capture
+            .position()
+            .and_then(|position| capture.end_at(position.saturating_sub(written as u64)));
+    }
+    Err(error)
 }
 
 fn session_record() -> StreamRecord {
     StreamRecord::Session {
-        timestamp_unix_ms: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64,
+        timestamp_unix_ms: collector::timestamp_unix_ms(),
         demo_name: "application".into(),
         product_name: "ebpf-tracker-agent".into(),
         product_tagline: Some("Scoped application syscall capture".into()),
@@ -381,6 +451,7 @@ fn supervise(
     output: &Mutex<File>,
     timeout: Duration,
     startup_timeout: Duration,
+    flush: FlushPolicy,
 ) -> Result<i32, String> {
     let started = Instant::now();
     let mut ready = false;
@@ -463,7 +534,7 @@ fn supervise(
                     match result {
                         Ok(()) => {
                             released = true;
-                            eprintln!(
+                            notice!(
                                 "ebpf-tracker-agent: tracing ready; starting non-root application"
                             );
                         }
@@ -506,7 +577,10 @@ fn supervise(
             // Interrupting bpftrace immediately could kill that handoff first.
             let handoff_expired =
                 now.duration_since(stop_started) >= timeout + Duration::from_secs(2);
-            if app_pid.is_none() || app_status.is_some() || handoff_expired {
+            // Interrupt here only when there is no workload to wait for, or it
+            // never reported. With a recorded exit status the collector is
+            // already finishing, and the block below gives it time to do so.
+            if app_pid.is_none() || (app_status.is_none() && handoff_expired) {
                 if handoff_expired && app_status.is_none() && app_pid.is_some() {
                     failure.get_or_insert(
                         "workload did not publish an exit status after forced shutdown".into(),
@@ -531,16 +605,23 @@ fn supervise(
                 }
             }
             signal_adopted_children(collector, signal, app_pid, &mut sent_signals);
-            if collector_status.is_none()
-                && now.duration_since(completed) >= Duration::from_secs(2)
-                && collector_interrupt.is_none()
+            // The workload helper has gone, so the collector is finishing by
+            // itself. It is interrupted only when that outlasts its deadline.
+            let flush_deadline = match stopping {
+                Some(stop_started) => {
+                    (completed + flush.limit).min(stop_started + timeout + flush.limit_stopping)
+                }
+                None => completed + flush.limit,
+            };
+            if collector_status.is_none() && collector_interrupt.is_none() && now >= flush_deadline
             {
                 signal_group(Some(collector), libc::SIGINT);
                 collector_interrupt = Some(now);
             }
         }
-        if collector_interrupt.is_some_and(|at| now.duration_since(at) >= Duration::from_secs(3))
-            && collector_status.is_none()
+        if collector_status.is_none()
+            && collector_interrupt
+                .is_some_and(|interrupted| now.duration_since(interrupted) >= flush.kill)
         {
             signal_group(Some(collector), libc::SIGKILL);
             failure.get_or_insert("collector did not stop and flush within its deadline".into());
@@ -619,6 +700,118 @@ mod tests {
         command.spawn().unwrap().id() as i32
     }
 
+    /// A capture on a volume that has room for `room` more bytes.
+    #[derive(Default)]
+    struct Volume {
+        content: Vec<u8>,
+        at: usize,
+        room: usize,
+        interruptions: usize,
+        calls: usize,
+    }
+
+    impl Write for Volume {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.calls += 1;
+            if self.interruptions > 0 {
+                self.interruptions -= 1;
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let count = bytes.len().min(self.room);
+            if count == 0 {
+                return Err(io::Error::from_raw_os_error(libc::ENOSPC));
+            }
+            // Like a file that was not opened for appending: the bytes land
+            // at the position, wherever the file ends.
+            self.content.resize(self.at, 0);
+            self.content.extend_from_slice(&bytes[..count]);
+            self.at += count;
+            self.room -= count;
+            Ok(count)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Capture for Volume {
+        fn position(&mut self) -> io::Result<u64> {
+            Ok(self.at as u64)
+        }
+
+        fn end_at(&mut self, end: u64) -> io::Result<()> {
+            let end = end as usize;
+            self.room += self.content.len().saturating_sub(end);
+            self.content.truncate(end);
+            self.at = end;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_record_that_the_volume_has_no_room_for_leaves_nothing_behind() {
+        let first = b"{\"record\":1}\n";
+        let second = b"{\"record\":2,\"file\":\"/a/longer/path\"}\n";
+        // Room for the first record and for part of the second.
+        let mut volume = Volume {
+            room: first.len() + 9,
+            ..Volume::default()
+        };
+        append_whole(&mut volume, first).unwrap();
+        let error = append_whole(&mut volume, second).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::ENOSPC));
+        assert_eq!(volume.content, first);
+        // The next record starts where the last complete one ended.
+        volume.room = 64;
+        append_whole(&mut volume, second).unwrap();
+        assert_eq!(volume.content, [&first[..], second].concat());
+
+        // Nothing written, nothing to take back.
+        let mut full = Volume::default();
+        let error = append_whole(&mut full, first).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::ENOSPC));
+        assert!(full.content.is_empty() && full.at == 0);
+
+        // A write that a signal interrupted is made again, not reported.
+        let mut interrupted = Volume {
+            room: 64,
+            interruptions: 2,
+            ..Volume::default()
+        };
+        append_whole(&mut interrupted, first).unwrap();
+        assert_eq!(interrupted.content, first);
+        assert_eq!(interrupted.calls, 3);
+    }
+
+    #[test]
+    fn a_capture_file_can_be_cut_back_to_its_last_complete_record() {
+        let directory = RunDirectory::new().unwrap();
+        let path = directory.path.join("capture.jsonl");
+        let mut file = permissions::create_capture(&path).unwrap();
+        append_whole(&mut file, b"{\"record\":1}\n").unwrap();
+        let complete = file.position().unwrap();
+        assert_eq!(complete, 13);
+        // What a full volume leaves of the next record.
+        file.write_all(b"{\"reco").unwrap();
+        assert_eq!(file.position().unwrap(), complete + 6);
+        file.end_at(complete).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"{\"record\":1}\n");
+        // The file is not opened for appending, so the position has to move
+        // back with its end, or the next record would follow a gap.
+        append_whole(&mut file, b"{\"record\":2}\n").unwrap();
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            b"{\"record\":1}\n{\"record\":2}\n"
+        );
+        // A record goes to the file whole, as before.
+        let output = Mutex::new(file);
+        write_record(&output, &session_record()).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), 3);
+        assert!(text.ends_with("}\n"));
+    }
+
     #[test]
     fn ready_gate_precedes_workload_and_fast_exit_status_is_preserved() {
         let _lock = PROCESS_TESTS.lock().unwrap();
@@ -638,6 +831,7 @@ mod tests {
             &output,
             Duration::from_secs(1),
             Duration::from_secs(1),
+            FLUSH,
         )
         .unwrap();
         assert_eq!(status, 23);
@@ -662,10 +856,86 @@ mod tests {
             &output,
             Duration::from_secs(1),
             Duration::from_secs(1),
+            FLUSH,
         )
         .unwrap_err();
         assert!(error.contains("without a workload status"));
         assert!(!directory.path.join("go").exists());
+    }
+
+    /// Runs the supervisor over a collector that reports a finished workload
+    /// and then does `afterwards`. A collector that receives SIGINT leaves a
+    /// marker before it does `on_interrupt`. Returns the supervisor's result
+    /// and whether the collector was interrupted.
+    fn supervise_finishing(
+        afterwards: &str,
+        on_interrupt: &str,
+        flush: FlushPolicy,
+    ) -> (Result<i32, String>, bool) {
+        let _lock = PROCESS_TESTS.lock().unwrap();
+        let _signals = SignalGuard::install().unwrap();
+        let directory = RunDirectory::new().unwrap();
+        let output =
+            Mutex::new(permissions::create_capture(&directory.path.join("capture.jsonl")).unwrap());
+        let script = format!(
+            "trap ': > \"$1/interrupted\"; {on_interrupt}' INT; while [ ! -f \"$1/go\" ]; do sleep 0.01; done; printf 0 > \"$1/status.tmp\"; mv \"$1/status.tmp\" \"$1/status\"; {afterwards}"
+        );
+        let collector = mock_collector(&script, &directory.path);
+        write_number(&directory.path.join("helper-pid"), collector).unwrap();
+        let (sender, receiver) = mpsc::channel();
+        sender.send(CollectorEvent::Ready).unwrap();
+        sender.send(CollectorEvent::Scope(collector)).unwrap();
+        let result = supervise(
+            collector,
+            &directory.path,
+            &receiver,
+            &output,
+            Duration::from_secs(1),
+            Duration::from_secs(5),
+            flush,
+        );
+        (result, directory.path.join("interrupted").exists())
+    }
+
+    const LINGER: &str = "while :; do sleep 0.01; done";
+
+    #[test]
+    fn a_collector_that_is_finishing_is_not_interrupted() {
+        // An interrupt during bpftrace's last flush discards what it holds.
+        let flush = FlushPolicy {
+            limit: Duration::from_secs(20),
+            limit_stopping: Duration::from_secs(20),
+            kill: Duration::from_secs(20),
+        };
+        let (result, interrupted) = supervise_finishing("sleep 0.4", "exit 0", flush);
+        assert_eq!(result, Ok(0));
+        assert!(!interrupted);
+    }
+
+    #[test]
+    fn a_flush_that_outlasts_its_limit_is_cut_short() {
+        let flush = FlushPolicy {
+            limit: Duration::from_millis(300),
+            limit_stopping: Duration::from_secs(20),
+            kill: Duration::from_secs(20),
+        };
+        let started = Instant::now();
+        let (result, interrupted) = supervise_finishing(LINGER, "exit 0", flush);
+        assert_eq!(result, Ok(0));
+        assert!(interrupted);
+        assert!(started.elapsed() >= flush.limit);
+    }
+
+    #[test]
+    fn a_collector_that_ignores_its_interrupt_is_killed_and_reported() {
+        let flush = FlushPolicy {
+            limit: Duration::from_millis(50),
+            limit_stopping: Duration::from_secs(20),
+            kill: Duration::from_millis(150),
+        };
+        let (result, interrupted) = supervise_finishing(LINGER, ":", flush);
+        assert!(result.unwrap_err().contains("did not stop and flush"));
+        assert!(interrupted);
     }
 
     #[test]
@@ -690,56 +960,11 @@ mod tests {
                 &receiver,
                 &output,
                 Duration::from_secs(1),
-                Duration::from_millis(80)
+                Duration::from_millis(80),
+                FLUSH,
             )
             .is_err());
             assert!(!directory.path.join("go").exists());
         }
-    }
-
-    #[test]
-    fn collector_protocol_is_not_written_as_user_events() {
-        let directory = RunDirectory::new().unwrap();
-        let path = directory.path.join("capture.jsonl");
-        let output = Arc::new(Mutex::new(permissions::create_capture(&path).unwrap()));
-        let (sender, receiver) = mpsc::channel();
-        read_collector(
-            format!("{READY}\n{SCOPE}123\nopenat comm=api pid=124 return_value=-2 errno=2 file=/app/missing.txt\n").as_bytes(),
-            output,
-            sender,
-        );
-        assert!(matches!(receiver.recv().unwrap(), CollectorEvent::Ready));
-        assert!(matches!(
-            receiver.recv().unwrap(),
-            CollectorEvent::Scope(123)
-        ));
-        let lines = fs::read_to_string(path).unwrap();
-        let records: Vec<StreamRecord> = lines
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!(records.len(), 1);
-        assert!(matches!(
-            records[0],
-            StreamRecord::Syscall {
-                return_value: Some(-2),
-                errno: Some(2),
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn write_failures_are_reported_instead_of_silent_capture_success() {
-        let output = Arc::new(Mutex::new(
-            OpenOptions::new().write(true).open("/dev/full").unwrap(),
-        ));
-        let (sender, receiver) = mpsc::channel();
-        read_collector(
-            "write comm=api pid=124 bytes=1\n".as_bytes(),
-            output,
-            sender,
-        );
-        assert!(matches!(receiver.recv().unwrap(), CollectorEvent::Error(_)));
     }
 }

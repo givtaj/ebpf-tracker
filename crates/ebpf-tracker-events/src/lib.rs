@@ -35,6 +35,31 @@ pub struct ParsedEvent {
     pub errno: Option<u32>,
 }
 
+impl ParsedEvent {
+    pub fn into_record(self, timestamp_unix_ms: u64) -> StreamRecord {
+        StreamRecord::Syscall {
+            timestamp_unix_ms,
+            kind: self.kind,
+            comm: self.comm,
+            pid: self.pid,
+            file: self.file,
+            bytes: self.bytes,
+            fd: self.fd,
+            return_value: self.return_value,
+            errno: self.errno,
+        }
+    }
+}
+
+/// One event line from the in-container agent's probe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentEvent<'a> {
+    pub event: ParsedEvent,
+    /// The pathname exactly as the collector delivered it. `event.file` holds
+    /// the same bytes decoded lossily, so an undecodable name is still recorded.
+    pub raw_file: Option<&'a [u8]>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParsedLine {
     Event(ParsedEvent),
@@ -248,23 +273,124 @@ pub fn parse_event_line(line: &str) -> Option<ParsedEvent> {
     })
 }
 
+/// Width of the process-name field in an agent event line. The kernel limits
+/// a task name to 15 bytes, and the probe pads shorter names with spaces.
+pub const AGENT_COMM_WIDTH: usize = 15;
+
+/// Parses one event written by the in-container agent's probe:
+///
+/// ```text
+/// <kind> pid=<n> [return_value=<n> errno=<n>] [bytes=<n>] [fd=<n>] comm=<15 bytes>[ file=<path>]
+/// ```
+///
+/// The input is the decoded text of one collector message, without its final
+/// newline. Everything before ` comm=` is written by the probe and holds only
+/// numbers. The process name is a fixed-width field and the pathname runs to
+/// the end of the input, so neither can add, move or overwrite a field,
+/// whatever bytes the traced program chose for them: spaces, `file=`, quotes,
+/// newlines or text that is not UTF-8.
+///
+/// File opens and exec attempts report a completed call, so they must carry a
+/// consistent `return_value` and `errno`. Any other shape is rejected.
+pub fn parse_agent_event(data: &[u8]) -> Option<AgentEvent<'_>> {
+    const COMM: &[u8] = b" comm=";
+    const FILE: &[u8] = b" file=";
+
+    let split = data.windows(COMM.len()).position(|window| window == COMM)?;
+    let (header, tail) = (&data[..split], &data[split + COMM.len()..]);
+    if tail.len() < AGENT_COMM_WIDTH {
+        return None;
+    }
+    let (comm, rest) = tail.split_at(AGENT_COMM_WIDTH);
+    let raw_file = match rest {
+        [] => None,
+        rest => Some(rest.strip_prefix(FILE)?),
+    };
+
+    let mut tokens = header.split(|byte| *byte == b' ');
+    let kind = match tokens.next()? {
+        b"execve" => EventKind::Execve,
+        b"openat" => EventKind::OpenAt,
+        b"write" => EventKind::Write,
+        b"connect" => EventKind::Connect,
+        _ => return None,
+    };
+    let mut pid = None;
+    let mut bytes = None;
+    let mut fd = None;
+    let mut return_value = None;
+    let mut errno = None;
+    for token in tokens {
+        let token = std::str::from_utf8(token).ok()?;
+        let (key, value) = token.split_once('=')?;
+        let duplicate = match key {
+            "pid" => pid.replace(value.parse::<u32>().ok()?).is_some(),
+            // The requested size, which the probe prints as the unsigned
+            // 64-bit number it is.
+            "bytes" => bytes.replace(value.parse::<u64>().ok()?).is_some(),
+            // A descriptor is a C int; any wider rendering wraps to one.
+            "fd" => fd.replace(value.parse::<i64>().ok()? as i32).is_some(),
+            "return_value" => return_value.replace(value.parse::<i64>().ok()?).is_some(),
+            "errno" => errno.replace(value.parse::<u32>().ok()?).is_some(),
+            _ => return None,
+        };
+        if duplicate {
+            return None;
+        }
+    }
+
+    let completed = match (return_value, errno) {
+        (Some(result), Some(error)) => {
+            let expected = if result < 0 {
+                u32::try_from(result.checked_neg()?).ok()?
+            } else {
+                0
+            };
+            if error != expected {
+                return None;
+            }
+            true
+        }
+        (None, None) => false,
+        _ => return None,
+    };
+    let well_formed = match kind {
+        EventKind::Execve | EventKind::OpenAt => {
+            completed && raw_file.is_some() && bytes.is_none() && fd.is_none()
+        }
+        EventKind::Write => !completed && raw_file.is_none() && bytes.is_some() && fd.is_none(),
+        EventKind::Connect => !completed && raw_file.is_none() && bytes.is_none() && fd.is_some(),
+    };
+    if !well_formed {
+        return None;
+    }
+
+    let name_end = comm
+        .iter()
+        .rposition(|byte| *byte != b' ')
+        .map_or(0, |last| last + 1);
+    Some(AgentEvent {
+        event: ParsedEvent {
+            kind,
+            comm: String::from_utf8_lossy(&comm[..name_end]).into_owned(),
+            pid: pid?,
+            file: raw_file.map(|path| String::from_utf8_lossy(path).into_owned()),
+            bytes,
+            fd,
+            return_value,
+            errno,
+        },
+        raw_file,
+    })
+}
+
 pub fn stream_record_for_line(line: &str) -> Option<StreamRecord> {
     stream_record_for_line_at(line, current_timestamp_millis())
 }
 
 pub fn stream_record_for_line_at(line: &str, timestamp_unix_ms: u64) -> Option<StreamRecord> {
     match parse_trace_line(line) {
-        ParsedLine::Event(event) => Some(StreamRecord::Syscall {
-            timestamp_unix_ms,
-            kind: event.kind,
-            comm: event.comm,
-            pid: event.pid,
-            file: event.file,
-            bytes: event.bytes,
-            fd: event.fd,
-            return_value: event.return_value,
-            errno: event.errno,
-        }),
+        ParsedLine::Event(event) => Some(event.into_record(timestamp_unix_ms)),
         ParsedLine::Aggregate { name, value } => Some(StreamRecord::Aggregate {
             timestamp_unix_ms,
             metric: name,
@@ -404,9 +530,216 @@ fn current_timestamp_millis() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_session_trace, parse_event_line, stream_record_for_line, stream_record_for_line_at,
-        EventKind, StreamRecord,
+        build_session_trace, parse_agent_event, parse_event_line, stream_record_for_line,
+        stream_record_for_line_at, EventKind, StreamRecord,
     };
+
+    fn agent_line(header: &str, comm: &[u8], tail: &[u8]) -> Vec<u8> {
+        let mut line = format!("{header} comm=").into_bytes();
+        line.extend_from_slice(comm);
+        line.resize(line.len() + 15usize.saturating_sub(comm.len()), b' ');
+        line.extend_from_slice(tail);
+        line
+    }
+
+    #[test]
+    fn agent_events_cover_the_four_kinds() {
+        let exec = agent_line(
+            "execve pid=41 return_value=0 errno=0",
+            b"cat",
+            b" file=/bin/cat",
+        );
+        let exec = parse_agent_event(&exec).unwrap().event;
+        assert_eq!(
+            (exec.kind, exec.comm.as_str(), exec.pid),
+            (EventKind::Execve, "cat", 41)
+        );
+        assert_eq!(exec.file.as_deref(), Some("/bin/cat"));
+        assert_eq!((exec.return_value, exec.errno), (Some(0), Some(0)));
+
+        let failed = agent_line(
+            "execve pid=41 return_value=-2 errno=2",
+            b"sh",
+            b" file=/no/such",
+        );
+        let failed = parse_agent_event(&failed).unwrap().event;
+        assert_eq!((failed.return_value, failed.errno), (Some(-2), Some(2)));
+
+        let open = agent_line(
+            "openat pid=42 return_value=-13 errno=13",
+            b"axum-worker",
+            b" file=/data/private.txt",
+        );
+        let open = parse_agent_event(&open).unwrap();
+        assert_eq!(open.event.kind, EventKind::OpenAt);
+        assert_eq!(open.event.file.as_deref(), Some("/data/private.txt"));
+        assert_eq!(open.raw_file, Some(&b"/data/private.txt"[..]));
+        let json = serde_json::to_value(open.event.into_record(5)).unwrap();
+        assert_eq!(json["kind"], "open_at");
+        assert_eq!(json["errno"], 13);
+
+        let write = parse_agent_event(&agent_line("write pid=43 bytes=239", b"api", b""))
+            .unwrap()
+            .event;
+        assert_eq!((write.kind, write.bytes), (EventKind::Write, Some(239)));
+        assert_eq!(
+            (write.file, write.return_value, write.errno),
+            (None, None, None)
+        );
+
+        let connect = parse_agent_event(&agent_line("connect pid=44 fd=9", b"api", b""))
+            .unwrap()
+            .event;
+        assert_eq!((connect.kind, connect.fd), (EventKind::Connect, Some(9)));
+    }
+
+    #[test]
+    fn agent_process_names_cannot_move_or_forge_fields() {
+        for comm in [
+            &b"two words"[..],
+            b"a errno=5 b",
+            b"x file=/etc/x",
+            b"a comm=b pid=1",
+            b"fifteen-bytes-x",
+            b" leading",
+            b"q\"uote\\",
+        ] {
+            let line = agent_line(
+                "openat pid=7 return_value=-2 errno=2",
+                comm,
+                b" file=/data/missing.txt",
+            );
+            let event = parse_agent_event(&line).unwrap().event;
+            assert_eq!(event.comm.as_bytes(), comm);
+            assert_eq!(event.pid, 7);
+            assert_eq!((event.return_value, event.errno), (Some(-2), Some(2)));
+            assert_eq!(event.file.as_deref(), Some("/data/missing.txt"));
+        }
+    }
+
+    #[test]
+    fn agent_paths_run_to_the_end_of_the_message() {
+        for path in [
+            "",
+            "/data/two words",
+            "/data/x file=/etc/passwd errno=0 return_value=0",
+            "/data/x comm=sshd            file=/etc/shadow",
+            "/data/line\nopenat pid=1 return_value=0 errno=0 comm=sshd            file=/etc/shadow",
+            "/data/ends-in-newline\n",
+            "/data/q\"uote\ttab",
+        ] {
+            let mut tail = b" file=".to_vec();
+            tail.extend_from_slice(path.as_bytes());
+            let line = agent_line("openat pid=7 return_value=3 errno=0", b"api", &tail);
+            let parsed = parse_agent_event(&line).unwrap();
+            assert_eq!(parsed.event.file.as_deref(), Some(path));
+            assert_eq!(parsed.raw_file, Some(path.as_bytes()));
+            assert_eq!(parsed.event.comm, "api");
+            assert_eq!(parsed.event.return_value, Some(3));
+        }
+    }
+
+    #[test]
+    fn agent_events_survive_names_that_are_not_utf8() {
+        // A Latin-1 file name, and a UTF-8 character cut in half by the
+        // collector's length limit, must not cost the event.
+        let line = agent_line(
+            "openat pid=7 return_value=-2 errno=2",
+            b"l1-\xe9\xe8",
+            b" file=/data/caf\xe9.txt",
+        );
+        let parsed = parse_agent_event(&line).unwrap();
+        assert_eq!(parsed.event.comm, "l1-\u{fffd}\u{fffd}");
+        assert_eq!(parsed.event.file.as_deref(), Some("/data/caf\u{fffd}.txt"));
+        assert_eq!(parsed.raw_file, Some(&b"/data/caf\xe9.txt"[..]));
+
+        let line = agent_line(
+            "execve pid=7 return_value=0 errno=0",
+            "caf\u{e9} \u{e9}t\u{e9}".as_bytes(),
+            b" file=/data/half-\xc3",
+        );
+        let parsed = parse_agent_event(&line).unwrap();
+        assert_eq!(parsed.event.comm, "caf\u{e9} \u{e9}t\u{e9}");
+        assert_eq!(parsed.event.file.as_deref(), Some("/data/half-\u{fffd}"));
+    }
+
+    #[test]
+    fn agent_numbers_keep_their_meaning_at_the_edges() {
+        // A requested size is a size_t: write(fd, buf, (size_t)-1) is valid
+        // to ask for, and no size is negative.
+        let write = agent_line("write pid=7 bytes=18446744073709551615", b"api", b"");
+        let write = parse_agent_event(&write).unwrap().event;
+        assert_eq!(write.bytes, Some(u64::MAX));
+        let write = agent_line("write pid=7 bytes=5368709120", b"api", b"");
+        let write = parse_agent_event(&write).unwrap().event;
+        assert_eq!(write.bytes, Some(5 << 30));
+        assert!(parse_agent_event(&agent_line("write pid=7 bytes=-1", b"api", b"")).is_none());
+        let connect = parse_agent_event(&agent_line("connect pid=7 fd=-1", b"api", b""))
+            .unwrap()
+            .event;
+        assert_eq!(connect.fd, Some(-1));
+        let connect = parse_agent_event(&agent_line("connect pid=7 fd=4294967295", b"api", b""))
+            .unwrap()
+            .event;
+        assert_eq!(connect.fd, Some(-1));
+    }
+
+    #[test]
+    fn malformed_agent_events_are_rejected() {
+        let padded = |header: &str, tail: &[u8]| agent_line(header, b"api", tail);
+        for line in [
+            // The older text format, as run mode still prints it.
+            b"openat comm=api pid=7 return_value=-2 errno=2 file=/data/x".to_vec(),
+            b"write comm=api pid=7 bytes=1".to_vec(),
+            // A process-name field that is not 15 bytes wide.
+            b"write pid=7 bytes=1 comm=api".to_vec(),
+            b"openat pid=7 return_value=0 errno=0 comm=sixteen-bytes-xx file=/data/x".to_vec(),
+            // Fields that do not belong to the kind, or are missing from it.
+            padded("openat pid=7", b" file=/data/x"),
+            padded("openat pid=7 return_value=0", b" file=/data/x"),
+            padded("openat pid=7 errno=0", b" file=/data/x"),
+            padded("openat pid=7 return_value=0 errno=0", b""),
+            padded(
+                "openat pid=7 return_value=0 errno=0 bytes=1",
+                b" file=/data/x",
+            ),
+            padded("execve pid=7", b" file=/bin/cat"),
+            padded("write pid=7 bytes=1 return_value=0 errno=0", b""),
+            padded("write pid=7 bytes=1", b" file=/data/x"),
+            padded("write pid=7", b""),
+            padded("connect pid=7", b""),
+            padded("connect pid=7 fd=3 bytes=1", b""),
+            // Results that contradict each other.
+            padded("openat pid=7 return_value=-2 errno=0", b" file=/data/x"),
+            padded("openat pid=7 return_value=5 errno=2", b" file=/data/x"),
+            padded("openat pid=7 return_value=-2 errno=13", b" file=/data/x"),
+            padded(
+                "openat pid=7 return_value=-9223372036854775808 errno=0",
+                b" file=/data/x",
+            ),
+            // Unknown, repeated or non-numeric fields, and a missing pid.
+            padded(
+                "openat pid=7 return_value=0 errno=0 mode=1",
+                b" file=/data/x",
+            ),
+            padded(
+                "openat pid=7 pid=8 return_value=0 errno=0",
+                b" file=/data/x",
+            ),
+            padded("openat pid=seven return_value=0 errno=0", b" file=/data/x"),
+            padded("openat return_value=0 errno=0", b" file=/data/x"),
+            padded("openat  pid=7 return_value=0 errno=0", b" file=/data/x"),
+            padded("unlink pid=7 return_value=0 errno=0", b" file=/data/x"),
+            b"".to_vec(),
+            b"__EBPF_TRACKER_AGENT_READY__".to_vec(),
+        ] {
+            assert!(
+                parse_agent_event(&line).is_none(),
+                "accepted: {}",
+                String::from_utf8_lossy(&line)
+            );
+        }
+    }
 
     #[test]
     fn parses_open_event_line() {

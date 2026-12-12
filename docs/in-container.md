@@ -122,6 +122,12 @@ internal `EBPF_TRACKER_` control variables are removed. Set `HOME` explicitly
 to the application home if it relies on that value: changing Docker's default
 user can change Docker-provided environment defaults.
 
+The launcher gives the application its primary group only. Supplementary
+groups from `/etc/group` and from Docker's `group_add` are dropped, so a file
+that the user normally reads through such a group fails with `EACCES` under
+the agent, and the capture records that failure. `HOME`, `USER` and `LOGNAME`
+keep the values of the container's root user unless you set them.
+
 The image's default user is now root. Consequently Docker healthchecks and
 `docker exec` commands also default to root; use `docker exec --user roots ...`
 and an explicit user-switching healthcheck if those commands require the
@@ -145,6 +151,12 @@ services:
     volumes:
       - ./traces:/traces
 ```
+
+A stop is over within the agent's `--shutdown-timeout` (10 seconds by default)
+plus seven seconds: the application gets the timeout, and the collector then
+delivers the events it still holds. Raise `stop_grace_period` together with
+the timeout. When the grace period runs out first, Docker kills the agent and
+the capture ends without its closing totals.
 
 Use your actual service name (`roots-dev-api` in the inspected Roots setup).
 Keep its existing network, ports, environment, healthcheck, and database
@@ -260,5 +272,167 @@ outcomes unknown. A successful open does not prove a successful read or write.
 The probes do not capture HTTP bodies,
 database contents, SQL statements, read/write completion, destination
 addresses, route names, request IDs, latency, or request-to-syscall causality.
-Long paths can be truncated by the collector, and paths containing newlines
-retain raw-format limitations.
+
+## Check that a capture is complete
+
+This section and the next describe the agent on `main`. The published alpha.5
+package is older and has
+[known capture defects](#known-defects-in-the-published-alpha5-package). Build
+the package from this checkout, as shown under
+[Obtain the package](#obtain-the-package), to get the behaviour described here.
+
+The agent ends every capture with eight `aggregate` records, always in this
+order:
+
+| `metric` | What it counts |
+| --- | --- |
+| `execve`, `openat`, `writes`, `connects` | Events of each kind that the probes counted in the kernel. |
+| `lost_events` | Counted events that have no record in the file. |
+| `untracked_tasks` | Child processes and threads that were not traced because the task table was full. |
+| `unparsed_lines` | Collector output that the agent could not use. |
+| `truncated_paths` | File paths that reached the collector's length limit. |
+
+```bash
+tail -n 8 traces/events.jsonl
+```
+
+The capture holds every event that the probes saw when the block is there and
+`lost_events`, `untracked_tasks` and `unparsed_lines` are all `0`. Otherwise:
+
+- **`lost_events` above zero.** The kernel keeps its counts beside the events,
+  so they include events that never reached the file. The difference is
+  reported whatever caused it: a burst that filled the output buffer, a stop
+  that cut the final delivery short, or a line the agent could not use.
+- **`untracked_tasks` above zero.** Those children and everything they started
+  ran untraced. Their activity is not in the other totals either.
+- **No closing block.** The collector or the agent was killed before it could
+  report, for example by `docker kill`, by an expired stop grace period or by
+  the kernel's out-of-memory killer. Or the agent could not write a record and
+  [stopped the run](#when-tracing-breaks-while-the-application-runs). Treat
+  the capture as incomplete.
+
+In the first two cases the agent also prints one line that starts with
+`ebpf-tracker-agent: capture is incomplete` to the container's stderr. Its
+exit status stays the application's. The totals cover the syscalls that the
+probes hook, so they say nothing about activity outside
+[what a capture records](#what-a-capture-leaves-out).
+
+What the agent prints on stderr is for whoever reads the log. A line that
+cannot be written, because the program that collected the log has gone, is
+dropped: the run goes on, and the capture and the exit status stay as they
+are.
+
+To keep loss rare, the agent gives bpftrace a 16 MiB output buffer and room
+for 32,768 live tasks. bpftrace's own defaults are 64 pages per CPU and 4,096
+tasks. Bookworm's bpftrace 0.17 has one buffer per CPU, so the 16 MiB are
+divided between the online CPUs. bpftrace 0.19 and later use one shared
+buffer on Linux 5.8 and later. The buffer and the three task tables took about
+24 MiB of kernel memory in testing.
+
+A burst that outruns the buffer is still lost, and counted. The acceptance
+test for this lets one process make 300,000 one-byte writes in a row. With
+bpftrace 0.20 and its shared buffer, none was lost. On Bookworm's bpftrace
+0.17 with four CPUs, which leaves each CPU 4 MiB, runs on amd64 and arm64
+lost anywhere from none to nearly half of those writes. Each time, the
+closing totals accounted for every write that was missing.
+
+To choose the sizes yourself, set `BPFTRACE_PERF_RB_PAGES` (pages per buffer,
+a power of two) or the task limit in the container's environment. The limit
+is `BPFTRACE_MAP_KEYS_MAX` for bpftrace before 0.20, which includes Bookworm,
+and `BPFTRACE_MAX_MAP_KEYS` from 0.20. The agent leaves a value that you set
+alone, and removes the ones it chose itself from the application's
+environment.
+
+After the application exits, the collector delivers what it still holds. It
+has 30 seconds for that after an ordinary exit. After a stop request it is
+cut off four seconds past the shutdown timeout, and the remainder is reported
+in `lost_events`.
+
+## When tracing breaks while the application runs
+
+The agent does not let the application run on without its trace. When the
+collector ends while the application is still running, or a record cannot be
+written, the agent stops the application as it does on a stop request: the
+application gets `SIGTERM`, and `SIGKILL` once the shutdown timeout has
+passed. The agent then prints the reason and exits with status 125, not with
+the application's status.
+
+A full trace volume is the likely cause. Nothing rotates or limits the
+capture file, and a record takes about 150 bytes, more with long paths. An
+application that makes 1,000 traced calls a second writes about 13 GB a day.
+A capture that ends this way stops after its last complete record and has no
+closing block.
+
+That fits what this alpha is for, a bounded development or CI run whose
+capture has to be trusted. It is one more reason not to put the agent in
+front of a service that has to stay up.
+
+## What a capture leaves out
+
+- **Syscalls.** The probes hook `execve`, the calls that open a file by path
+  (`open`, `openat`, `openat2` and `creat`, all recorded as `open_at`),
+  `write` and `connect`. Reads are not traced. Neither are `writev`,
+  `pwrite64`, `sendto` and `sendmsg`, so an HTTP response sent with one of
+  them leaves no `write` record. A `connect` record holds the file
+  descriptor, not the address. Operations submitted through `io_uring`, and
+  32-bit compatibility syscalls, never reach these probes.
+- **Exec.** An `execve` record describes one completed call. After a
+  successful exec, `comm` is the new program's name, `file` is the path that
+  was executed and `return_value` is `0`. A failed exec keeps the caller's
+  name and carries the negative result and its errno, so a `PATH` search shows
+  as failed attempts followed by one success. Arguments and environment are
+  not recorded. A program started with `execveat` is recorded when it
+  succeeds, with a `/dev/fd/N` path if it was named by descriptor. A failed
+  `execveat` leaves no record.
+- **Long paths.** Bookworm's bpftrace keeps the first 63 bytes of a path.
+  Such a path is counted in `truncated_paths`. A path of exactly 63 bytes is
+  counted too, because it cannot be told from one that was cut. bpftrace 0.18
+  and later append `..` to a path they cut. To keep more of a path, set the
+  collector's string length in the container's environment:
+  `BPFTRACE_STRLEN` for bpftrace before 0.20, which includes Bookworm, and
+  `BPFTRACE_MAX_STRLEN` from 0.20. Bookworm's bpftrace 0.17 and bpftrace 0.20
+  accept `200` at most, which keeps paths of up to 199 bytes. Every path
+  then takes that much room in the output buffer, whatever its own length,
+  so the buffer holds about half as many file opens at a time. Paths are
+  recorded as the application passed them: a relative path is not resolved.
+- **Names that are not UTF-8.** Each byte that cannot be decoded becomes
+  U+FFFD in the record. That includes a longer UTF-8 path cut inside a
+  character. Process names hold 15 bytes at most, which is the kernel's
+  limit, and lose trailing spaces.
+- **Time and order.** `timestamp_unix_ms` is the time at which the agent read
+  the event, not the time of the syscall. It runs late under load. With one
+  buffer per CPU, records from different CPUs can be written out of order.
+- **Identity.** The application runs without its supplementary groups, as
+  described under [Add it to the application image](#add-it-to-the-application-image).
+
+## Known defects in the published alpha.5 package
+
+The alpha.5 runtime package was built before the fixes above. A capture taken
+with it has these defects, and nothing in the file says so:
+
+- Only `openat` is traced. Opens made with `open`, `openat2` or `creat` are
+  missing. A static musl binary on x86_64 opens files with `open`.
+- Events lost in a burst are not reported. bpftrace prints `Lost N events` to
+  the container log and the capture has no marker. The buffers and the task
+  table have bpftrace's default sizes.
+- A file or process name that is not valid UTF-8 stops the collector, and the
+  agent then stops the application with exit status 125. A valid UTF-8 path
+  that is cut inside a character at 63 bytes does the same, so one HTTP
+  request for a long accented name can stop a traced server.
+- A program started with `exec` from a thread other than the main thread is
+  not traced. Launchers written in Go usually start their command that way.
+- An `execve` record names the calling program, without a path or a result.
+- A write that asks for 2 GiB or more is recorded with a wrong size or without
+  one, because the probe printed only the low 32 bits of the size.
+- The first open in a newly forked child can be recorded with an empty path.
+  Background jobs of a shell are a common case.
+- A newline in a path ends its record early. The rest of the path is read as
+  a line of its own and can add a forged record. A process name is cut at its
+  first space, and a process whose name contains a field such as `errno=5`
+  loses its events.
+- Once 4,096 tasks are alive, further children are not traced.
+- When the trace volume fills up, the capture can end in half a record, and
+  `ebpf-tracker-otel` refuses a file with a line that it cannot read.
+
+The alpha.5 agent also ends with status 101, without starting the
+application, when the program that read its stderr has gone.

@@ -15,7 +15,7 @@ pub(super) fn entry() -> i32 {
     match run() {
         Ok(status) => status,
         Err(error) => {
-            eprintln!("ebpf-tracker-agent workload: {error}");
+            notice!("ebpf-tracker-agent workload: {error}");
             125
         }
     }
@@ -98,6 +98,11 @@ fn run() -> Result<i32, String> {
             command.env_remove(name);
         }
     }
+    // Neither do the collector settings the agent added for this run. A value
+    // the operator set is part of the ordinary environment and stays.
+    for name in &config.collector_env {
+        command.env_remove(name);
+    }
     let (setup_read, setup_write) = setup_error_pipe()
         .map_err(|error| format!("cannot prepare privilege-drop status: {error}"))?;
     let setup_fd = setup_write.as_raw_fd();
@@ -140,13 +145,13 @@ fn run() -> Result<i32, String> {
             let mut setup_error = [0u8; 4];
             let setup_failed = File::from(setup_read).read_exact(&mut setup_error).is_ok();
             if setup_failed {
-                eprintln!(
+                notice!(
                     "ebpf-tracker-agent: application privilege/process setup failed: {}",
                     io::Error::from_raw_os_error(i32::from_ne_bytes(setup_error))
                 );
                 125
             } else {
-                eprintln!("ebpf-tracker-agent: application could not start: {error}");
+                notice!("ebpf-tracker-agent: application could not start: {error}");
                 match error.kind() {
                     io::ErrorKind::NotFound => 127,
                     _ => 126,

@@ -3,7 +3,7 @@ use std::io;
 
 const REGRESSION: &str = "https://github.com/actions/runner-images/issues/15003";
 
-pub(super) fn check_host() -> Result<(), String> {
+fn host_release() -> Result<String, String> {
     let mut name: libc::utsname = unsafe { std::mem::zeroed() };
     if unsafe { libc::uname(&mut name) } < 0 {
         return Err(format!(
@@ -11,8 +11,29 @@ pub(super) fn check_host() -> Result<(), String> {
             io::Error::last_os_error()
         ));
     }
-    let release = unsafe { CStr::from_ptr(name.release.as_ptr()) }.to_string_lossy();
-    check_release(&release)
+    Ok(unsafe { CStr::from_ptr(name.release.as_ptr()) }
+        .to_string_lossy()
+        .into_owned())
+}
+
+pub(super) fn check_host() -> Result<(), String> {
+    check_release(&host_release()?)
+}
+
+/// BPF ring buffers arrived in Linux 5.8. Without them every bpftrace release
+/// sends its output through one perf buffer per CPU.
+pub(super) fn has_ring_buffer() -> bool {
+    host_release().is_ok_and(|release| release_has_ring_buffer(&release))
+}
+
+fn release_has_ring_buffer(release: &str) -> bool {
+    let mut numbers = release
+        .split(|character: char| !character.is_ascii_digit())
+        .map(str::parse::<u32>);
+    matches!(
+        (numbers.next(), numbers.next()),
+        (Some(Ok(major)), Some(Ok(minor))) if (major, minor) >= (5, 8)
+    )
 }
 
 fn check_release(release: &str) -> Result<(), String> {
@@ -36,6 +57,28 @@ mod tests {
         assert!(error.contains("silently loses events"));
         assert!(error.contains("fixed host kernel"));
         assert!(error.contains(REGRESSION));
+    }
+
+    #[test]
+    fn ring_buffer_support_follows_the_kernel_release() {
+        for release in [
+            "5.8.0",
+            "5.10.0-28-amd64",
+            "6.1.0-18-arm64",
+            "6.18.5",
+            "7.0.14-linuxkit",
+        ] {
+            assert!(release_has_ring_buffer(release), "{release}");
+        }
+        for release in [
+            "5.7.19",
+            "5.4.0-200-generic",
+            "4.18.0-553.el8",
+            "unknown",
+            "",
+        ] {
+            assert!(!release_has_ring_buffer(release), "{release}");
+        }
     }
 
     #[test]

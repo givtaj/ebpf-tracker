@@ -1,6 +1,36 @@
+/// Prints one line on the agent's error output.
+///
+/// These lines are side information: neither the capture nor the exit status
+/// depends on one. `eprintln!` panics when its write fails, which every write
+/// does once the reader of a log pipe has gone, and a supervisor that panics
+/// starts no application or reports a status of its own. A line that cannot
+/// be written is dropped instead.
+macro_rules! notice {
+    ($($argument:tt)*) => {
+        $crate::print_notice(::std::format_args!($($argument)*))
+    };
+}
+
 #[cfg(target_os = "linux")]
 mod linux;
 mod options;
+
+fn print_notice(text: std::fmt::Arguments) {
+    // The test harness captures what the print macros write, and only that.
+    #[cfg(test)]
+    eprintln!("{text}");
+    #[cfg(not(test))]
+    write_line(&mut std::io::stderr(), text);
+}
+
+/// Writes `text` and a line end with one call, so that a line the application
+/// prints at the same moment cannot land in the middle of it. A failure is
+/// not reported: there is nowhere left to report it.
+fn write_line(output: &mut impl std::io::Write, text: std::fmt::Arguments) {
+    let mut line = text.to_string();
+    line.push('\n');
+    let _ = output.write_all(line.as_bytes());
+}
 
 fn main() {
     #[cfg(target_os = "linux")]
@@ -28,14 +58,55 @@ fn main() {
             #[cfg(not(target_os = "linux"))]
             {
                 let _ = options;
-                eprintln!("ebpf-tracker-agent: live capture requires Linux; use ebpf-tracker replay for saved captures");
+                notice!("ebpf-tracker-agent: live capture requires Linux; use ebpf-tracker replay for saved captures");
                 125
             }
         }
         Err(message) => {
-            eprintln!("ebpf-tracker-agent: {message}");
+            notice!("ebpf-tracker-agent: {message}");
             2
         }
     };
     std::process::exit(code);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_line;
+    use std::io::{self, Write};
+
+    /// The error output once the reader of its pipe has gone.
+    struct Gone;
+    impl Write for Gone {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+    }
+
+    #[derive(Default)]
+    struct Calls(Vec<Vec<u8>>);
+    impl Write for Calls {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.push(bytes.to_vec());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_line_that_cannot_be_written_is_dropped() {
+        write_line(&mut Gone, format_args!("tracing ready"));
+    }
+
+    #[test]
+    fn a_line_is_written_with_one_call() {
+        let mut output = Calls::default();
+        write_line(&mut output, format_args!("{}: {} of {}", "agent", 3, 7));
+        assert_eq!(output.0, [b"agent: 3 of 7\n".to_vec()]);
+    }
 }

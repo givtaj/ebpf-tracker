@@ -36,7 +36,36 @@ Tokio workers do not overwrite each other's pending paths. A successful open has
 `return_value >= 0` (the returned file descriptor, including zero) and `errno=0`.
 A failed open has a negative Linux result and its positive error number, for
 example `return_value=-2 errno=2` for `ENOENT`. Partial, malformed, duplicate, or
-inconsistent result fields are rejected. Other event kinds remain entry-only.
+inconsistent result fields are rejected. In this line format the other event
+kinds remain entry-only.
+
+### Agent Events
+
+From the release after alpha.5, the in-container agent no longer prints the
+lines above. It runs bpftrace with `-f json`, reads every message as bytes and
+passes the text of each printf message to `parse_agent_event`:
+
+```text
+execve pid=<pid> return_value=<signed-result> errno=<error-number> comm=<15 bytes> file=<path>
+openat pid=<pid> return_value=<signed-result> errno=<error-number> comm=<15 bytes> file=<path>
+write pid=<pid> bytes=<count> comm=<15 bytes>
+connect pid=<pid> fd=<fd> comm=<15 bytes>
+```
+
+Numbers come first. The process name is padded with spaces to the kernel's 15
+bytes and read by length, so it can hold spaces and `=`. The path comes last
+and runs to the end of the message, newlines included. Text chosen by the
+traced program can therefore neither move, add nor overwrite a field. Each
+kind accepts exactly the fields shown: a missing, repeated or foreign field
+rejects the message, and the agent counts it as an unparsed line.
+
+Both event kinds with a result are printed when the syscall returns. `openat`
+covers `open`, `openat`, `openat2` and `creat`. After a successful exec,
+`comm` is the new program's name and `file` is the path that was executed; a
+failed exec keeps the caller's name. A name that is not valid UTF-8 is decoded
+lossily, with U+FFFD for each byte that cannot be decoded, and
+`AgentEvent::raw_file` keeps the original bytes of the path. The padding of a
+process name is dropped, together with any trailing spaces of its own.
 
 ## JSONL Contract
 
@@ -100,6 +129,25 @@ an HTTP response, request attribution, file contents, or later read success.
 Other syscall events still describe attempts, and timestamps still represent
 collector parser receipt rather than kernel entry/exit times.
 
+From the release after alpha.5, agent `execve` records describe a completed
+exec and carry `file`, `return_value` and `errno` as well:
+
+```json
+{"type":"syscall","timestamp_unix_ms":123,"kind":"execve","comm":"cat","pid":724,"file":"/bin/cat","return_value":0,"errno":0}
+```
+
+Each agent capture then ends with eight `aggregate` records whose metrics are
+`execve`, `openat`, `writes`, `connects`, `lost_events`, `untracked_tasks`,
+`unparsed_lines` and `truncated_paths`, in that order. The first four are the
+events that the probes counted in the kernel, and `lost_events` is how many of
+those have no record. A capture without this block ended before the collector
+could report. See
+[Check that a capture is complete](../../docs/in-container.md#check-that-a-capture-is-complete).
+
+```json
+{"type":"aggregate","timestamp_unix_ms":456,"metric":"lost_events","value":0}
+```
+
 ## Session Aggregation
 
 `build_session_trace` converts a `StreamRecord` slice into a replay/dashboard
@@ -123,7 +171,9 @@ The primary exported types and functions are:
 - `StreamRecord`, `SessionTrace`, `ProcessTrace`, and `SyscallEvent`
 - `AggregateMetric`
 - `parse_event_line`, `parse_aggregate_line`, and `parse_trace_line`
-- `stream_record_for_line` and `stream_record_for_line_at`
+- `parse_agent_event`, `AgentEvent`, and `AGENT_COMM_WIDTH`
+- `stream_record_for_line`, `stream_record_for_line_at`, and
+  `ParsedEvent::into_record`
 - `build_session_trace`
 
 Example:
@@ -138,10 +188,12 @@ if let Some(record) = stream_record_for_line("write comm=demo pid=7 bytes=64") {
 
 ## Limits And Trust
 
-- Header fields are whitespace-delimited `key=value` pairs and are not shell-
-  quoted or escaped. A final `file=` field keeps its remaining line, including
-  spaces, so path text cannot overwrite an outcome. Embedded newlines and
-  collector string truncation still prevent lossless arbitrary path capture.
+- In the line format, header fields are whitespace-delimited `key=value` pairs
+  and are not shell-quoted or escaped. A final `file=` field keeps its
+  remaining line, including spaces, so path text cannot overwrite an outcome.
+  Embedded newlines and collector string truncation still prevent lossless
+  arbitrary path capture. The agent format has no newline limit, but the
+  collector still cuts long paths and the agent counts those it sees.
 - Unknown/malformed lines are ignored instead of producing structured errors.
 - Grouping uses PID plus command name; PID reuse remains possible within a long
   session.

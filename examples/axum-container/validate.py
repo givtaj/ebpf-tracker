@@ -72,9 +72,33 @@ for number, line in enumerate(trace_text.splitlines(), 1):
 syscalls = [record for record in records if record["type"] == "syscall"]
 require({"execve", "open_at", "write", "connect"} <= {record.get("kind") for record in syscalls},
         "trace must contain all four syscall kinds")
+# The agent closes a capture with what the kernel counted, so that a gap is
+# stated in the file itself. This fixture is small enough to have none.
+total_names = ("execve", "openat", "writes", "connects",
+               "lost_events", "untracked_tasks", "unparsed_lines", "truncated_paths")
+closing = records[-len(total_names):]
+require(tuple(record.get("metric") for record in closing) == total_names
+        and all(record["type"] == "aggregate" and type(record.get("value")) is int for record in closing),
+        "capture must close with the agent's eight totals, in order")
+require(len(syscalls) + len(closing) + 1 == len(records) and records[0]["type"] == "session",
+        "capture must be one session, its syscalls and the closing totals")
+totals = {record["metric"]: record["value"] for record in closing}
+for name in ("lost_events", "untracked_tasks", "unparsed_lines"):
+    require(totals[name] == 0, f"fixture capture must be complete, but {name} is {totals[name]}")
+for kind, name in (("execve", "execve"), ("open_at", "openat"), ("write", "writes"), ("connect", "connects")):
+    require(sum(record["kind"] == kind for record in syscalls) == totals[name],
+            f"{kind} records must match the kernel's own count")
 app_pid = identity["pid"]
 app_events = [record for record in syscalls if record.get("pid") == app_pid]
-require(any(record.get("kind") == "execve" for record in app_events), "primary application exec attempt")
+exec_events = [record for record in syscalls if record.get("kind") == "execve"]
+for record in exec_events:
+    result, error = record.get("return_value"), record.get("errno")
+    require(type(result) is int and type(error) is int and error == (0 if result >= 0 else -result)
+            and isinstance(record.get("file"), str) and record["file"],
+            "every exec must carry its path, result and matching errno")
+require(any(record["pid"] == app_pid and record["file"] == "/usr/local/bin/axum-fixture"
+            and record["comm"] == "axum-fixture" and record["return_value"] == 0 for record in exec_events),
+        "primary application exec must name the program that started")
 require(any(record.get("kind") == "open_at" and record.get("file") == "/data/startup-marker.txt"
             and record.get("comm") == "axum-fixture" for record in app_events),
         "primary application startup file open before worker creation")
@@ -132,6 +156,14 @@ require({name: result["exit_code"] for name, result in lifecycle.items()} == {
     "ignore-term": 137, "sigint": 0, "collector-failure": 125,
 }, "required signal/collector-failure cases were not verified")
 require(all(result["app_reaped"] for result in lifecycle.values()), "lifecycle case left its app running")
+capture_cases = json.loads((root / "capture/summary.json").read_text())
+require(set(capture_cases) == {"names", "threads", "burst", "burst-small-buffer", "tasks", "stderr-gone"},
+        "required capture-accuracy cases were not verified")
+# The collector's release and the CPU count decide how much of a burst a
+# buffer holds, so the evidence has to say what the cases ran on.
+capture_host = json.loads((root / "capture/host.json").read_text())
+require(set(capture_host) == {"bpftrace", "cpus", "kernel", "machine"} and capture_host["cpus"] >= 1,
+        "capture-accuracy evidence must name its collector and host")
 
 summary = {
     "result": "passed", "fixture": "Axum 0.8 + separate PostgreSQL",
@@ -148,8 +180,11 @@ summary = {
     "file_open_control": {
         "path": control_file_path, "successful_opens": len(control_file_events), "errno": 0,
     },
+    "closing_totals": totals,
     "negative_cases": negative_cases,
     "lifecycle": lifecycle,
+    "capture_host": capture_host,
+    "capture_cases": capture_cases,
 }
 (root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 print(json.dumps(summary, indent=2))
