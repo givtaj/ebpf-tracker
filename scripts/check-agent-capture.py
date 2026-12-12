@@ -197,10 +197,12 @@ elif case == "threads":
     own = [record for record in execs if record["pid"] == app_pid]
     require(len(own) == 3 and all(succeeded(record) for record in own) and len(own_exec) == 2,
             f"execs under the application's ID: {[(r['file'], r['comm']) for r in own]}")
-    # What the new program does after an exec from a thread is still traced.
+    # What the new program does after an exec from a thread is still traced,
+    # in a child of it too. The shell opens the file itself: not every cat
+    # tries to open a file that is not there.
     after = [r for r in opens if r["file"] == "after-thread-exec.txt"]
-    require(after and all(absent(r) and r["comm"] == "cat" for r in after),
-            "activity after an exec from a thread must stay in the capture")
+    require(after and all(absent(r) and r["comm"] == "sh" and r["pid"] != app_pid for r in after),
+            f"activity after an exec from a thread must stay in the capture: {after}")
 elif case == "sockets":
     complete()
     connects = [record for record in events if record["kind"] == "connect"]

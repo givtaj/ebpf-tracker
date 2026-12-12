@@ -13,7 +13,18 @@
 // A call is reported when it returns. What its exit probe needs from the
 // entry is kept per thread in @agent_pending: the low byte says which kind of
 // call is in flight (1 open, 2 exec, 3 connect, 4 write), and for the last
-// two the bits above it hold the descriptor.
+// two the bits above it hold the descriptor. An open or an exec also has an
+// entry in @agent_path, and a connect has one in @agent_addr.
+//
+// The same text has to load on every bpftrace from 0.17 on, so:
+// - A table has one key type. `tid` and `cpid` are unsigned and the kernel's
+//   process ID fields are signed; bpftrace 0.24 and later refuse the mix, so
+//   those fields are cast.
+// - An entry that may be missing is looked up before it is removed. Newer
+//   releases report a removal that finds nothing, and the agent would count
+//   each report as a line it cannot use.
+// The agent changes this text for bpftrace 0.23, and for 0.25 and later; see
+// `script` in linux/bpftrace.rs.
 
 BEGIN
 {
@@ -25,12 +36,13 @@ BEGIN
 }
 
 tracepoint:sched:sched_process_fork
-/@agent_tids[args->parent_pid]/
+/@agent_tids[(uint64)args->parent_pid]/
 {
-  @agent_tids[args->child_pid] = 1;
+  $child = (uint64)args->child_pid;
+  @agent_tids[$child] = 1;
   // bpftrace ignores an insert into a full table. Read the entry back, so a
   // child that could not be tracked is counted and not silently untraced.
-  if (@agent_tids[args->child_pid] == 0) {
+  if (@agent_tids[$child] == 0) {
     @agent_tasks_untracked = count();
   }
 }
@@ -38,9 +50,18 @@ tracepoint:sched:sched_process_fork
 tracepoint:sched:sched_process_exit
 /@agent_tids[tid]/
 {
-  delete(@agent_pending[tid]);
-  delete(@agent_path[tid]);
-  delete(@agent_addr[tid]);
+  // Only a thread that ends inside a call still has a pending entry. Its
+  // kind says which other entry was set with it.
+  $state = @agent_pending[tid];
+  if ($state) {
+    if (($state & 0xff) <= 2) {
+      delete(@agent_path[tid]);
+    }
+    if (($state & 0xff) == 3) {
+      delete(@agent_addr[tid]);
+    }
+    delete(@agent_pending[tid]);
+  }
   delete(@agent_tids[tid]);
 }
 
@@ -60,28 +81,56 @@ tracepoint:syscalls:sys_enter_execve
 }
 
 tracepoint:sched:sched_process_exec
-/@agent_tids[args->old_pid] && pid != cpid/
+/@agent_tids[(uint64)args->old_pid]/
 {
-  // An exec from a thread that is not the main thread ends the old main
-  // thread first, which takes the process ID out of scope. The calling thread
-  // then takes over that ID. Retire the thread's old ID and put the process
-  // ID back, in that order: the entry that was just freed is then there for
-  // it even when the table is full. If another task still took it first,
-  // the process is counted as untracked like a child that did not fit.
-  if (args->old_pid != args->pid) {
-    delete(@agent_tids[args->old_pid]);
+  if (pid == cpid) {
+    // bpftrace starting the agent's own helper. The agent knows that path and
+    // lets the application start only once this line shows it, so a bpftrace
+    // that reads a program's path wrongly is noticed before it records one.
+    printf("__EBPF_TRACKER_AGENT_STARTED__%s\n", str(args->filename));
+  } else {
+    // An exec from a thread that is not the main thread ends the old main
+    // thread first, which takes the process ID out of scope. The calling
+    // thread then takes over that ID. Retire the thread's old ID and put the
+    // process ID back, in that order: the entry that was just freed is then
+    // there for it even when the table is full. If another task still took it
+    // first, the process is counted as untracked like a child that did not
+    // fit.
+    $old = (uint64)args->old_pid;
+    $new = (uint64)args->pid;
+    if ($old != $new) {
+      delete(@agent_tids[$old]);
+    }
+    @agent_tids[$new] = 1;
+    if (@agent_tids[$new] == 0) {
+      @agent_tasks_untracked = count();
+    }
+    // The thread was inside its execve, and the old main thread may have
+    // been inside any call when it ended.
+    $state = @agent_pending[$old];
+    if ($state) {
+      if (($state & 0xff) <= 2) {
+        delete(@agent_path[$old]);
+      }
+      if (($state & 0xff) == 3) {
+        delete(@agent_addr[$old]);
+      }
+      delete(@agent_pending[$old]);
+    }
+    $state = @agent_pending[$new];
+    if ($state) {
+      if (($state & 0xff) <= 2) {
+        delete(@agent_path[$new]);
+      }
+      if (($state & 0xff) == 3) {
+        delete(@agent_addr[$new]);
+      }
+      delete(@agent_pending[$new]);
+    }
+    // The kernel's own copy of the path, and the name of the new program.
+    printf("execve pid=%d return_value=0 errno=0 comm=%-15s file=%s\n", pid, comm, str(args->filename));
+    @agent_seen_execve = count();
   }
-  @agent_tids[args->pid] = 1;
-  if (@agent_tids[args->pid] == 0) {
-    @agent_tasks_untracked = count();
-  }
-  delete(@agent_pending[args->old_pid]);
-  delete(@agent_path[args->old_pid]);
-  delete(@agent_pending[args->pid]);
-  delete(@agent_path[args->pid]);
-  // The kernel's own copy of the path, and the name of the new program.
-  printf("execve pid=%d return_value=0 errno=0 comm=%-15s file=%s\n", pid, comm, str(args->filename));
-  @agent_seen_execve = count();
 }
 
 tracepoint:syscalls:sys_exit_execve

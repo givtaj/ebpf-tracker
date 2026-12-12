@@ -6,7 +6,7 @@
 //! skipped: the application is never stopped over a name it opened.
 
 use super::bpftrace::CutPaths;
-use super::{write_record, CollectorEvent, READY, SCOPE};
+use super::{write_record, CollectorEvent, READY, SCOPE, STARTED};
 use ebpf_tracker_events::{parse_agent_event, EventKind};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
@@ -54,6 +54,10 @@ pub(super) struct Summary {
     totals_final: bool,
     /// bpftrace's own count of dropped output, for the stderr note only.
     lost_reported: u64,
+    /// Inserts into a full table that bpftrace reported itself, which it does
+    /// from 0.23 on. The probe counts each task that did not fit on every
+    /// release, so a report is news only when there are more of them.
+    full_table_reports: u64,
     unparsed_lines: u64,
     truncated_paths: u64,
 }
@@ -117,6 +121,9 @@ impl Summary {
             };
         }
         let lost = self.lost_events();
+        // A refused insert that is not an untracked task has no total of its
+        // own. It counts as collector output the agent could not use.
+        let unexplained = self.full_table_reports.saturating_sub(self.untracked_tasks);
         let values = [
             self.seen[0],
             self.seen[1],
@@ -124,7 +131,7 @@ impl Summary {
             self.seen[3],
             lost,
             self.untracked_tasks,
-            self.unparsed_lines,
+            self.unparsed_lines + unexplained,
             self.truncated_paths,
         ];
         let mut gaps = Vec::new();
@@ -140,7 +147,7 @@ impl Summary {
                 self.untracked_tasks
             ));
         }
-        let notes = if gaps.is_empty() {
+        let mut notes = if gaps.is_empty() {
             Vec::new()
         } else {
             vec![format!(
@@ -148,6 +155,11 @@ impl Summary {
                 gaps.join(" and ")
             )]
         };
+        if unexplained > 0 {
+            notes.push(format!(
+                "the collector reported {unexplained} inserts into a full table beyond the untracked tasks; the closing unparsed_lines total includes them"
+            ));
+        }
         Closing {
             totals: TOTAL_NAMES.into_iter().zip(values).collect(),
             notes,
@@ -164,11 +176,13 @@ pub(super) fn timestamp_unix_ms() -> u64 {
 
 /// Reads collector output until it ends. Records go to `output`; handshake
 /// markers and fatal errors go to the supervisor through `sender`.
+/// `started_program` is the path of the helper that bpftrace was told to run.
 pub(super) fn read_collector(
     reader: impl io::Read,
     output: &Mutex<File>,
     sender: &mpsc::Sender<CollectorEvent>,
     cut_paths: &CutPaths,
+    started_program: &[u8],
 ) -> Summary {
     let mut reader = BufReader::with_capacity(64 * 1024, reader);
     let mut summary = Summary::default();
@@ -207,6 +221,19 @@ pub(super) fn read_collector(
                         }
                         None => summary.unparsed(message),
                     }
+                } else if let Some(path) = text.strip_prefix(STARTED.as_bytes()) {
+                    // The one program path the agent knows beforehand. A
+                    // collector that gets it wrong would get every other
+                    // started program wrong too.
+                    let _ = sender.send(if cut_paths.same_path(path, started_program) {
+                        CollectorEvent::ReadsPaths
+                    } else {
+                        CollectorEvent::Error(format!(
+                            "the collector read the path of the helper it started as `{}`, not `{}`; this bpftrace does not read the paths of started programs correctly, so the application was not released",
+                            String::from_utf8_lossy(&path[..path.len().min(UNPARSED_PREVIEW_BYTES)]),
+                            String::from_utf8_lossy(started_program),
+                        ))
+                    });
                 } else if let Some(parsed) = parse_agent_event(text) {
                     // Totals are final only when they close the stream.
                     summary.totals_final = false;
@@ -236,6 +263,7 @@ pub(super) fn read_collector(
                     summary.total(&name, value);
                 }
             }
+            Some(Message::FullTable) => summary.full_table_reports += 1,
             Some(Message::Ignored) => {}
             None => summary.unparsed(message),
         }
@@ -278,6 +306,8 @@ enum Message {
     LostEvents(u64),
     /// Maps printed at exit that hold a single number.
     Map(Vec<(String, u64)>),
+    /// bpftrace 0.23 and later: an insert found its table full.
+    FullTable,
     /// A well-formed message the agent has no use for.
     Ignored,
 }
@@ -288,40 +318,42 @@ enum Message {
 /// {"type": "printf", "data": "<text>\n"}
 /// {"type": "lost_events", "data": {"events": 12}}
 /// {"type": "map", "data": {"@name": 34}}
+/// {"type": "helper_error", "helper": "map_update_elem", "retcode": -7, ...}
 /// ```
 ///
-/// The envelope and the printf text are matched by hand because that text is
-/// not always valid JSON (see `decode_string`). The other two messages hold
-/// only names and numbers that the probe chose, and go to a JSON parser.
+/// The type and the printf text are matched by hand because that text is not
+/// always valid JSON (see `decode_string`). The other messages hold only
+/// names and numbers that the probe or bpftrace chose, and go to a JSON
+/// parser, which also lets a release add a member: 0.25 puts a `count`
+/// before the `data` of `lost_events`.
 fn decode(line: &[u8]) -> Option<Message> {
     let rest = token(line, b"{")?;
     let rest = token(token(rest, b"\"type\"")?, b":")?;
     let (kind, rest) = decode_string(token(rest, b"\"")?)?;
-    let data = token(token(token(rest, b",")?, b"\"data\"")?, b":")?;
+    if kind == b"printf" {
+        let data = token(token(token(rest, b",")?, b"\"data\"")?, b":")?;
+        let (text, rest) = decode_string(token(data, b"\"")?)?;
+        return token(rest, b"}")?
+            .is_empty()
+            .then_some(Message::Printf(text));
+    }
+    let message: serde_json::Value = serde_json::from_slice(line).ok()?;
     match kind.as_slice() {
-        b"printf" => {
-            let (text, rest) = decode_string(token(data, b"\"")?)?;
-            token(rest, b"}")?
-                .is_empty()
-                .then_some(Message::Printf(text))
-        }
-        b"lost_events" => {
-            let message: serde_json::Value = serde_json::from_slice(line).ok()?;
-            Some(Message::LostEvents(
-                message.get("data")?.get("events")?.as_u64()?,
-            ))
-        }
-        b"map" => {
-            let message: serde_json::Value = serde_json::from_slice(line).ok()?;
-            Some(Message::Map(
-                message
-                    .get("data")?
-                    .as_object()?
-                    .iter()
-                    .filter_map(|(name, value)| Some((name.clone(), value.as_u64()?)))
-                    .collect(),
-            ))
-        }
+        b"lost_events" => Some(Message::LostEvents(
+            message.get("data")?.get("events")?.as_u64()?,
+        )),
+        b"map" => Some(Message::Map(
+            message
+                .get("data")?
+                .as_object()?
+                .iter()
+                .filter_map(|(name, value)| Some((name.clone(), value.as_u64()?)))
+                .collect(),
+        )),
+        // Every other failed helper stays a line the agent cannot use.
+        b"helper_error" => (message.get("helper")?.as_str()? == "map_update_elem"
+            && message.get("retcode")?.as_i64()? == -i64::from(libc::E2BIG))
+        .then_some(Message::FullTable),
         b"attached_probes" => Some(Message::Ignored),
         _ => None,
     }
@@ -401,6 +433,8 @@ mod tests {
     use ebpf_tracker_events::StreamRecord;
     use std::fs::{self, OpenOptions};
 
+    const HELPER: &[u8] = b"/tmp/ebpf-tracker-agent.Ab12Cd/workload-helper";
+
     fn cut_paths(version: Version) -> CutPaths {
         let host = Host {
             online_cpus: 4,
@@ -463,7 +497,7 @@ mod tests {
         let path = directory.path.join("capture.jsonl");
         let output = Mutex::new(permissions::create_capture(&path).unwrap());
         let (sender, receiver) = mpsc::channel();
-        let summary = read_collector(input, &output, &sender, &cut_paths(version));
+        let summary = read_collector(input, &output, &sender, &cut_paths(version), HELPER);
         drop(sender);
         Run {
             summary,
@@ -616,12 +650,82 @@ mod tests {
     }
 
     #[test]
+    fn the_helper_path_proves_that_the_collector_reads_program_paths() {
+        let started = |path: &[u8]| printf(&[STARTED.as_bytes(), path].concat());
+        let events = |input: &[u8], version| {
+            let run = run_with(input, version);
+            assert_eq!(run.summary.unparsed_lines, 0);
+            assert!(run.records.is_empty());
+            run.events
+        };
+        assert!(matches!(
+            events(&started(HELPER), Version(0, 20)).as_slice(),
+            [CollectorEvent::ReadsPaths]
+        ));
+        // bpftrace 0.23 without the agent's correction: nothing, or whatever
+        // lies three offsets further on.
+        for wrong in [
+            &b""[..],
+            b"/",
+            b"per",
+            b"/tmp/ebpf-tracker-agent.Ab12Cd/workload-helpe",
+        ] {
+            let events = events(&started(wrong), Version(0, 23));
+            let [CollectorEvent::Error(error)] = events.as_slice() else {
+                panic!("{events:?}");
+            };
+            assert!(error.contains("does not read the paths of started programs"));
+            assert!(error.contains("/tmp/ebpf-tracker-agent.Ab12Cd/workload-helper"));
+        }
+        // An operator's shorter string limit cuts the path. What is left of
+        // it still has to be the beginning of the right one.
+        let short = |limit: &'static str| {
+            let host = Host {
+                online_cpus: 4,
+                page_bytes: 4096,
+                ring_buffer: true,
+            };
+            move |version| {
+                settings(Some(version), &host, |name| {
+                    (name == "BPFTRACE_STRLEN").then(|| limit.into())
+                })
+                .cut_paths
+            }
+        };
+        let check = |path: &[u8], cut_paths: &CutPaths| {
+            let directory = RunDirectory::new().unwrap();
+            let output = Mutex::new(
+                permissions::create_capture(&directory.path.join("capture.jsonl")).unwrap(),
+            );
+            let (sender, receiver) = mpsc::channel();
+            read_collector(&started(path)[..], &output, &sender, cut_paths, HELPER);
+            drop(sender);
+            matches!(
+                receiver.iter().collect::<Vec<_>>().as_slice(),
+                [CollectorEvent::ReadsPaths]
+            )
+        };
+        assert!(check(&HELPER[..31], &short("32")(Version(0, 17))));
+        assert!(!check(&HELPER[..30], &short("32")(Version(0, 17))));
+        assert!(check(
+            &[&HELPER[..31], &b".."[..]].concat(),
+            &short("32")(Version(0, 20))
+        ));
+        assert!(!check(
+            b"/usr/local/bin/ebpf-tracker-age",
+            &short("32")(Version(0, 17))
+        ));
+        // A limit that lets nothing through proves nothing.
+        assert!(!check(b"", &short("1")(Version(0, 17))));
+    }
+
+    #[test]
     fn unusable_lines_are_counted_and_skipped() {
         let input = [
             message("Attaching 12 probes..."),
             message("{\"type\": \"printf\", \"data\": \"unterminated"),
             message(
-                "{\"type\": \"helper_error\", \"helper\": \"map_update_elem\", \"retcode\": -7}",
+                "{\"type\": \"helper_error\", \"msg\": \"Can't delete map element because it does not exist.\", \"helper\": \"map_delete_elem\", \"retcode\": -2, \"line\": 48, \"col\": 5}",
             ),
             message("{\"type\": \"time\", \"data\": \"12:00:00\\n\"}"),
             // The older text format is not an agent event.
@@ -691,6 +795,56 @@ mod tests {
         );
         assert_eq!(closing.notes.len(), 1);
         assert!(closing.notes[0].contains("3 of 8 events were not recorded"));
+    }
+
+    #[test]
+    fn a_full_table_that_bpftrace_reports_itself_is_not_counted_twice() {
+        // As 0.23 and 0.25 word it. The probe's own count arrives at the end.
+        let reports = [
+            message("{\"type\": \"helper_error\", \"msg\": \"Map full; can't update element. Try increasing max_map_keys config\", \"helper\": \"map_update_elem\", \"retcode\": -7, \"line\": 34, \"col\": 3}"),
+            message("{\"type\": \"helper_error\", \"msg\": \"Argument list too long\", \"helper\": \"map_update_elem\", \"retcode\": -7, \"filename\": \"/tmp/ebpf-tracker-agent.g3i1cp/probe.bt\", \"line\": 34, \"col\": 3}"),
+            message("{\"type\": \"helper_error\", \"helper\": \"map_update_elem\", \"retcode\": -7}"),
+        ];
+        let closing = |reports: &[Vec<u8>], untracked| {
+            let run = run(&[reports.concat(), totals(untracked)].concat());
+            assert_eq!(run.summary.unparsed_lines, 0);
+            run.summary.closing()
+        };
+        let total = |closing: &Closing, name| {
+            closing
+                .totals
+                .iter()
+                .find(|(total, _)| *total == name)
+                .unwrap()
+                .1
+        };
+
+        // Three tasks did not fit, and the probe says so too.
+        let agreed = closing(&reports, 3);
+        assert_eq!(total(&agreed, "untracked_tasks"), 3);
+        assert_eq!(total(&agreed, "unparsed_lines"), 0);
+        assert_eq!(agreed.notes.len(), 1);
+        assert!(agreed.notes[0].contains("3 child tasks could not be tracked"));
+
+        // A report can be lost with other output. The probe's count stands.
+        let fewer = closing(&reports[..1], 3);
+        assert_eq!(total(&fewer, "untracked_tasks"), 3);
+        assert_eq!(total(&fewer, "unparsed_lines"), 0);
+
+        // A refused insert that is not an untracked task must not vanish.
+        let more = closing(&reports, 1);
+        assert_eq!(total(&more, "untracked_tasks"), 1);
+        assert_eq!(total(&more, "unparsed_lines"), 2);
+        assert!(more.notes[1].contains("2 inserts into a full table beyond"));
+
+        // Any other helper that fails stays unusable output.
+        for other in [
+            "{\"type\": \"helper_error\", \"helper\": \"map_update_elem\", \"retcode\": -12}",
+            "{\"type\": \"helper_error\", \"helper\": \"map_delete_elem\", \"retcode\": -7}",
+            "{\"type\": \"helper_error\", \"retcode\": -7}",
+        ] {
+            assert_eq!(decode(other.as_bytes()), None, "{other}");
+        }
     }
 
     #[test]
@@ -805,7 +959,13 @@ mod tests {
             totals(0),
         ]
         .concat();
-        let summary = read_collector(&input[..], &output, &sender, &cut_paths(Version(0, 20)));
+        let summary = read_collector(
+            &input[..],
+            &output,
+            &sender,
+            &cut_paths(Version(0, 20)),
+            HELPER,
+        );
         drop(sender);
         // One error, and the rest of the stream is still read to its end.
         assert_eq!(fatal(&receiver.iter().collect::<Vec<_>>()), 1);
@@ -821,6 +981,13 @@ mod tests {
         assert_eq!(
             decode(b"{ \"type\" : \"lost_events\" , \"data\" : { \"events\" : 7 } }"),
             Some(Message::LostEvents(7))
+        );
+        // As bpftrace 0.25 writes it.
+        assert_eq!(
+            decode(
+                b"{\"type\": \"lost_events\", \"count\": 298497, \"data\": {\"events\": 298497}}"
+            ),
+            Some(Message::LostEvents(298497))
         );
         assert_eq!(
             decode(b"{\"type\": \"map\", \"data\": {\"@a\": 1, \"@b\": {\"k\": 2}, \"@c\": -1}}"),

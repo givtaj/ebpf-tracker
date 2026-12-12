@@ -288,7 +288,7 @@ EOF
 if [[ -n "${thread_cases}" ]]; then
   run_case threads 9 <<EOF
 "${thread_cases}" open-from-threads . || exit 91
-exec "${thread_cases}" exec-from-thread /bin/sh -c 'cat after-thread-exec.txt 2>/dev/null; exit 9'
+exec "${thread_cases}" exec-from-thread /bin/sh -c '(: < after-thread-exec.txt) 2>/dev/null; exit 9'
 EOF
 else
   printf 'agent capture: SKIP: threads (needs rustc or --thread-cases)\n'

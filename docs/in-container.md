@@ -506,7 +506,7 @@ front of a service that has to stay up.
 - **Long paths.** Bookworm's bpftrace keeps the first 63 bytes of a path.
   Such a path is counted in `truncated_paths`. A path of exactly 63 bytes is
   counted too, because it cannot be told from one that was cut. bpftrace 0.18
-  and later append `..` to a path they cut. To keep more of a path, set the
+  to 0.23 append `..` to a path they cut. To keep more of a path, set the
   collector's string length in the container's environment:
   `BPFTRACE_STRLEN` for bpftrace before 0.20, which includes Bookworm, and
   `BPFTRACE_MAX_STRLEN` from 0.20. Bookworm's bpftrace 0.17 and bpftrace 0.20
@@ -521,6 +521,49 @@ front of a service that has to stay up.
 - **Time and order.** `timestamp_unix_ms` is the time at which the agent read
   the event, not the time of the syscall. It runs late under load. With one
   buffer per CPU, records from different CPUs can be written out of order.
+
+## Other bpftrace releases
+
+The package installs Bookworm's bpftrace 0.17, and the Docker acceptance tests
+run that release. The capture cases of `scripts/test-agent-capture.sh` and
+the Axum and PostgreSQL fixture were also run without Docker on Linux 6.18
+x86_64 with bpftrace 0.17.0, 0.20.2, 0.23.5 and 0.25.0, the last three as
+Ubuntu 24.04, 25.10 and 26.04 package them. Everything passes on all four.
+bpftrace 0.18, 0.19, 0.21, 0.22 and 0.24 were not run.
+
+Before it starts the application, the agent checks that the collector reads
+the path of a started program correctly. bpftrace starts the agent's own
+helper, whose path the agent knows, and the application is released only when
+the collector shows that same path. Otherwise the agent exits with status 125
+and the application is not started.
+
+What differs on the newer releases:
+
+- **Program paths on bpftrace 0.23.** That release computes the address of a
+  started program's path wrongly, so the path comes back empty. bpftrace
+  0.24.0 fixed it. On 0.23 the probe therefore tries the corrected address on
+  the agent's own helper, and reads every program's path from there only if
+  that showed the helper's path. The agent works the corrected address out
+  from the event layout that the kernel publishes. A 0.23 build that already
+  carries the fix keeps the plain address. That case was run with bpftrace
+  0.20.2 reporting itself as 0.23, not with such a build.
+- **Long paths.** From bpftrace 0.23 the default limit is 1,024 bytes, so a
+  path of up to 1,023 bytes is recorded whole. Every path then takes 1,024
+  bytes of the output buffer. Of 200,000 file opens that one process made in
+  a row, the 16 MiB buffer kept about 165,000 with bpftrace 0.20 and its
+  64-byte limit, about 45,000 with 0.23 and about 32,000 with 0.25. The rest
+  was counted in `lost_events`. bpftrace 0.23 with `BPFTRACE_MAX_STRLEN=200`
+  kept about 95,000.
+- **String limits on bpftrace 0.25.0.** The probe loads there only with a
+  limit of 1,024 bytes or more. With a smaller `BPFTRACE_MAX_STRLEN` the
+  collector stops at start-up and the agent exits with status 125.
+- **Cut paths from bpftrace 0.24.** bpftrace 0.25 cuts a path without
+  appending `..`. From 0.24 on, the agent counts every path that reaches the
+  limit in `truncated_paths`, marked or not.
+- **A full task table.** bpftrace 0.23 and later report each refused insert
+  themselves. `untracked_tasks` already counts those tasks, so the agent does
+  not count the reports in `unparsed_lines`. A report beyond that number is
+  counted there.
 
 ## Known defects in the published alpha.5 package
 
