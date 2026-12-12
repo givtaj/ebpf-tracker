@@ -92,7 +92,9 @@ for kind, total in SEEN.items():
 missing = sum(totals[total] - written[kind] for kind, total in SEEN.items())
 require(totals["lost_events"] == missing,
         f"lost_events is {totals['lost_events']} but {missing} counted events have no record")
-stderr = (root / "stderr.log").read_text(errors="replace")
+# Started on a terminal, the agent prints there, and stdout.log is what the
+# terminal showed.
+stderr = (root / ("stdout.log" if case == "terminal" else "stderr.log")).read_text(errors="replace")
 incomplete = totals["lost_events"] > 0 or totals["untracked_tasks"] > 0
 if case == "stderr-gone":
     # Nothing reads this agent's error output, so no line of its own can be in
@@ -265,6 +267,28 @@ elif case == "tasks":
 elif case == "stderr-gone":
     require(totals["untracked_tasks"] > 0,
             "children beyond the task table must be counted although the note on them could not be printed")
+elif case == "terminal":
+    complete()
+    # The terminal sent what was typed to the application's group and let it
+    # read. From any other group its first read would have stopped it.
+    front = (root / "data/front.txt").read_text().split()
+    require(len(front) == 2 and front[0] == front[1],
+            f"the application's group {front[:1]} must be the one in front of the terminal {front[1:]}")
+    require((root / "data/first.txt").read_text() == "first line\n", "the application must read the line that was typed")
+    # Its output and the terminal are the application user's, as they would
+    # be without the agent, so it can open them again by name. The lines it
+    # wrote that way are on the terminal, and the opens are in the capture.
+    shown = stderr.replace("\r", "").splitlines()
+    for path, line in (("/dev/stdout", "by-name-output"), ("/dev/tty", "by-name-terminal")):
+        reopened = [r for r in opens if r["file"] == path and r["pid"] == app_pid]
+        require(reopened and all(succeeded(r) for r in reopened),
+                f"the application's open of {path} must be recorded as a success: {reopened}")
+        require(line in shown, f"the line written to {path} must reach the terminal")
+    # Ctrl-Z stopped the shell and the reader it waited for. Only the agent
+    # was told to continue, and the reader then read the second line.
+    require((root / "paused.txt").read_text() == "T T\n", "Ctrl-Z must pause the application's shell and its reader")
+    require((root / "data/second.txt").read_text() == "second line\n",
+            "both must go on after the continue that was sent to the agent")
 else:
     require(False, "no checks are defined for this case")
 

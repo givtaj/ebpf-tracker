@@ -1,5 +1,5 @@
 use super::{
-    optional_number, permissions, write_number, HelperConfig, INTERNAL_CONFIG, POLL,
+    optional_number, permissions, terminal, write_number, HelperConfig, INTERNAL_CONFIG, POLL,
     STARTUP_TIMEOUT,
 };
 use std::fs::{self, File, OpenOptions};
@@ -103,6 +103,20 @@ fn run() -> Result<i32, String> {
     for name in &config.collector_env {
         command.env_remove(name);
     }
+    // What the environment says about the account now describes the
+    // application's, not the root account that had to start the agent.
+    for (name, value) in &config.environment {
+        command.env(name, value);
+    }
+    let groups = config.groups.clone();
+    // The limits the agent was started with, in place of what the collector
+    // made of its own before it started this helper.
+    permissions::restore_resource_limits(&config.limits);
+    // The agent's terminal, if the agent is the job in front of one. Started
+    // in the background, it has no place there to pass on.
+    let terminal = terminal::Terminal::controlling()
+        .filter(|terminal| terminal.has_in_front(unsafe { libc::getpgid(config.agent_pid) }));
+    let terminal_fd = terminal.as_ref().map(terminal::Terminal::descriptor);
     let (setup_read, setup_write) = setup_error_pipe()
         .map_err(|error| format!("cannot prepare privilege-drop status: {error}"))?;
     let setup_fd = setup_write.as_raw_fd();
@@ -111,7 +125,20 @@ fn run() -> Result<i32, String> {
             let result = if libc::setpgid(0, 0) < 0 {
                 Err(io::Error::last_os_error())
             } else {
-                permissions::drop_privileges(config.uid, config.gid, config.last_capability)
+                // The application's new group goes in front of the terminal
+                // before the application runs, so that its first read of the
+                // terminal already finds it there. A terminal that refuses
+                // is no reason not to start: the application then runs as it
+                // did before, in the background.
+                if let Some(descriptor) = terminal_fd {
+                    terminal::give(descriptor, libc::getpid());
+                }
+                permissions::drop_privileges(
+                    config.uid,
+                    config.gid,
+                    &groups,
+                    config.last_capability,
+                )
             };
             if let Err(error) = &result {
                 let code = error.raw_os_error().unwrap_or(libc::EPERM).to_ne_bytes();

@@ -16,11 +16,18 @@ mod linux;
 mod options;
 
 fn print_notice(text: std::fmt::Arguments) {
-    // The test harness captures what the print macros write, and only that.
-    #[cfg(test)]
-    eprintln!("{text}");
-    #[cfg(not(test))]
-    write_line(&mut std::io::stderr(), text);
+    let print = || {
+        // The test harness captures what the print macros write, and only that.
+        #[cfg(test)]
+        eprintln!("{text}");
+        #[cfg(not(test))]
+        write_line(&mut std::io::stderr(), text);
+    };
+    // The error output can be a terminal that the application holds for now.
+    #[cfg(target_os = "linux")]
+    linux::without_terminal_stop(print);
+    #[cfg(not(target_os = "linux"))]
+    print();
 }
 
 /// Writes `text` and a line end with one call, so that a line the application
@@ -39,10 +46,11 @@ fn main() {
     }
     let code = match options::parse(std::env::args().skip(1).collect()) {
         Ok(options::Outcome::Help) => {
-            println!("Usage: ebpf-tracker-agent --app-user <name-or-uid> --output <new-file> [--shutdown-timeout <seconds>] -- <command> [args...]");
+            println!("Usage: ebpf-tracker-agent --app-user <name-or-uid> (--output <new-file> | --output-dir <directory>) [--shutdown-timeout <seconds>] -- <command> [args...]");
             println!("Linux development/CI runtime. Requires root, bpftrace, host PID namespace and kernel tracing permissions.");
             println!("Runs the application as a non-root user with capabilities removed. App logs retain stdout/stderr; captures are JSONL.");
             println!("The output must be a new file in an existing directory; existing files and symlink paths are refused.");
+            println!("With --output-dir each run writes a new events-<UTC start>-<pid>.jsonl there, so a restart needs no cleanup.");
             println!("Default shutdown timeout: 10 seconds. No Docker daemon or socket is used.");
             0
         }

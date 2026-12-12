@@ -2,10 +2,13 @@ mod bpftrace;
 mod collector;
 mod kernel;
 mod permissions;
+mod terminal;
 mod tracefs;
 mod workload;
 
-use crate::options::Options;
+pub(crate) use terminal::without_stop as without_terminal_stop;
+
+use crate::options::{Options, Output};
 use ebpf_tracker_events::StreamRecord;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -16,10 +19,10 @@ use std::os::unix::fs::{symlink, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const INTERNAL_CONFIG: &str = "EBPF_TRACKER_AGENT_INTERNAL_CONFIG";
 const READY: &str = "__EBPF_TRACKER_AGENT_READY__";
@@ -51,7 +54,11 @@ const FLUSH: FlushPolicy = FlushPolicy {
     limit_stopping: Duration::from_secs(4),
     kill: Duration::from_secs(3),
 };
+/// The first stop request (SIGINT or SIGTERM) that has not been acted on.
 static SIGNAL: AtomicI32 = AtomicI32::new(0);
+/// Signals waiting to be passed on to the application: bit `n - 1` for
+/// signal `n`. A pause and a continue never wait together.
+static FORWARD: AtomicU64 = AtomicU64::new(0);
 #[cfg(test)]
 static PROCESS_TESTS: Mutex<()> = Mutex::new(());
 
@@ -68,6 +75,17 @@ struct HelperConfig {
     /// application's environment and are removed before it starts.
     #[serde(default)]
     collector_env: Vec<String>,
+    /// The application's supplementary groups.
+    #[serde(default)]
+    groups: Vec<u32>,
+    /// Variables that describe the application's own account, set in place
+    /// of the values that describe the agent's.
+    #[serde(default)]
+    environment: Vec<(String, String)>,
+    /// The limits on resources that the agent was started with. The
+    /// collector changes its own, and the application gets these.
+    #[serde(default)]
+    limits: Vec<permissions::ResourceLimit>,
 }
 
 struct RunDirectory {
@@ -123,7 +141,13 @@ fn run_inner(options: Options) -> Result<i32, String> {
         return Err("capture supervisor requires root and Linux tracing permissions; the application is launched separately as --app-user".into());
     }
     kernel::check_host()?;
-    let (uid, gid) = permissions::resolve_user(&options.app_user)?;
+    let application = permissions::resolve_user(&options.app_user)?;
+    let launcher = permissions::launcher_account();
+    let groups = permissions::application_groups(&application, launcher.as_ref())
+        .map_err(|error| format!("cannot determine the application's groups: {error}"))?;
+    let environment = permissions::identity_environment(&application, launcher.as_ref(), |name| {
+        std::env::var_os(name)
+    });
     let last_capability = permissions::capability_limit()
         .map_err(|error| format!("cannot inspect Linux capabilities: {error}"))?;
     if last_capability > 63 {
@@ -136,7 +160,7 @@ fn run_inner(options: Options) -> Result<i32, String> {
         &bpftrace::Host::current(kernel::has_ring_buffer()),
         |name| std::env::var_os(name),
     );
-    let _signals = SignalGuard::install()
+    let signals = SignalGuard::install()
         .map_err(|error| format!("cannot install supervisor signal handlers: {error}"))?;
     if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } < 0 {
         return Err(format!(
@@ -144,12 +168,32 @@ fn run_inner(options: Options) -> Result<i32, String> {
             io::Error::last_os_error()
         ));
     }
-    let output = permissions::create_capture(&options.output).map_err(|error| {
-        format!(
-            "cannot create new capture {} (existing files and symlinks are refused): {error}",
-            options.output.display()
-        )
-    })?;
+    let output = match &options.output {
+        Output::File(path) => permissions::create_capture(path).map_err(|error| {
+            format!(
+                "cannot create new capture {} (existing files and symlinks are refused): {error}",
+                path.display()
+            )
+        })?,
+        Output::Directory(directory) => {
+            let started = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let (file, path) =
+                permissions::create_capture_in(directory, started, std::process::id()).map_err(
+                    |error| {
+                        format!(
+                            "cannot create a capture in {} (the directory must exist; symlinks are refused): {error}",
+                            directory.display()
+                        )
+                    },
+                )?;
+            // The name is new on every run, so say where this one went.
+            notice!("ebpf-tracker-agent: capture file: {}", path.display());
+            file
+        }
+    };
     let output = Arc::new(Mutex::new(output));
     let directory = RunDirectory::new()
         .map_err(|error| format!("cannot create private runtime directory: {error}"))?;
@@ -159,8 +203,8 @@ fn run_inner(options: Options) -> Result<i32, String> {
         .map_err(|error| format!("cannot preserve application stderr: {error}"))?;
     let config = HelperConfig {
         agent_pid: std::process::id() as i32,
-        uid,
-        gid,
+        uid: application.uid,
+        gid: application.gid,
         last_capability,
         stdout_fd: stdout.as_raw_fd(),
         stderr_fd: stderr.as_raw_fd(),
@@ -170,6 +214,9 @@ fn run_inner(options: Options) -> Result<i32, String> {
             .iter()
             .map(|(name, _)| (*name).to_owned())
             .collect(),
+        groups,
+        environment,
+        limits: permissions::resource_limits(),
     };
     let config_path = directory.path.join("config.json");
     write_private(
@@ -199,14 +246,24 @@ fn run_inner(options: Options) -> Result<i32, String> {
         .stdin(Stdio::inherit())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // The agent now handles signals that were ignored when it started, as
+    // SIGHUP is under nohup. A program started from here would get them with
+    // their default action, which mostly ends it. So the collector ignores
+    // them again, and the application inherits that through it, as it would
+    // have inherited it without the agent.
+    let ignored = signals.ignored;
     unsafe {
-        command.pre_exec(|| {
+        command.pre_exec(move || {
             if libc::setpgid(0, 0) < 0 {
                 return Err(io::Error::last_os_error());
             }
+            ignore(ignored);
             Ok(())
         });
     }
+    // The application's standard streams, as the container's runtime would
+    // have handed them to its user.
+    let _streams = permissions::StandardStreams::hand_to(application.uid);
     let mut collector = command.spawn().map_err(collector_missing)?;
     let collector_pid = collector.id() as i32;
     let collector_stdout = collector.stdout.take().expect("piped collector stdout");
@@ -215,10 +272,11 @@ fn run_inner(options: Options) -> Result<i32, String> {
     let event_sender = sender.clone();
     let capture = Arc::clone(&output);
     let cut_paths = settings.cut_paths;
-    let out_thread = thread::spawn(move || {
+    let out_thread = spawn_without_signals(move || {
         collector::read_collector(collector_stdout, &capture, &event_sender, &cut_paths)
     });
-    let err_thread = thread::spawn(move || collector::read_diagnostics(collector_stderr, &sender));
+    let err_thread =
+        spawn_without_signals(move || collector::read_diagnostics(collector_stderr, &sender));
     let result = supervise(
         collector_pid,
         &directory.path,
@@ -453,6 +511,10 @@ fn supervise(
     startup_timeout: Duration,
     flush: FlushPolicy,
 ) -> Result<i32, String> {
+    // The terminal the agent was started on, if there is one. The application
+    // takes the agent's place in front of it when it starts.
+    let terminal = terminal::Terminal::controlling();
+    let terminal = terminal.as_ref();
     let started = Instant::now();
     let mut ready = false;
     let mut scope_pid = None;
@@ -506,6 +568,32 @@ fn supervise(
             }
             Err(error) => {
                 failure.get_or_insert(error);
+            }
+        }
+        // A signal that is not a stop request is the application's to handle.
+        // It waits until the application exists and is dropped once it ended.
+        // Only the application's main process gets it, which is where the
+        // sender's signal would have landed without the agent. Its children
+        // would mostly die of a signal they never asked for. Signals that
+        // wait together go out lowest number first, as the kernel delivers
+        // them, and each once.
+        //
+        // A continue is the exception while the application is in front of
+        // a terminal. A stop typed there, Ctrl-Z, pauses every process of
+        // its group at once, and from outside a container only the agent can
+        // be told to let them go on. So that continue goes to all of them.
+        if app_status.is_some() {
+            FORWARD.store(0, Ordering::SeqCst);
+        } else if let Some(pid) = app_pid.filter(|pid| *pid > 1) {
+            let mut pending = FORWARD.swap(0, Ordering::SeqCst);
+            while pending != 0 {
+                let signal = pending.trailing_zeros() as i32 + 1;
+                let whole_group = signal == libc::SIGCONT
+                    && terminal.is_some_and(|terminal| terminal.has_in_front(pid));
+                unsafe {
+                    libc::kill(if whole_group { -pid } else { pid }, signal);
+                }
+                pending &= pending - 1;
             }
         }
         if let Some(code) = collector_status {
@@ -593,6 +681,9 @@ fn supervise(
             }
         }
         if app_status.is_some() {
+            if app_completion.is_none() {
+                take_terminal_back(terminal, app_pid);
+            }
             let completed = *app_completion.get_or_insert(now);
             let signal = if now.duration_since(completed) >= timeout {
                 libc::SIGKILL
@@ -631,6 +722,8 @@ fn supervise(
         }
         thread::sleep(POLL);
     }
+    // Also for an application whose end was never reported.
+    take_terminal_back(terminal, app_pid);
     if let Some(error) = failure {
         Err(error)
     } else {
@@ -640,28 +733,160 @@ fn supervise(
     }
 }
 
+/// The application took the agent's place in front of the terminal when it
+/// started. Once it has ended, the terminal goes back to the agent, and
+/// through it to whoever started the agent there.
+fn take_terminal_back(terminal: Option<&terminal::Terminal>, app_pid: Option<i32>) {
+    if let (Some(terminal), Some(pid)) = (terminal, app_pid) {
+        // The application's process ID is also the ID of its group.
+        terminal.take_back_from(pid);
+    }
+}
+
 extern "C" fn receive_signal(signal: i32) {
     let _ = SIGNAL.compare_exchange(0, signal, Ordering::SeqCst, Ordering::SeqCst);
 }
+
+extern "C" fn forward_signal(signal: i32) {
+    if !(1..=64).contains(&signal) {
+        return;
+    }
+    // As in the kernel, a continue takes back a pause that still waits, and
+    // a pause a continue. Sent in order of their numbers, a pause that was
+    // followed by a continue would otherwise leave the application stopped.
+    let taken_back = match signal {
+        libc::SIGCONT => signal_bit(libc::SIGTSTP),
+        libc::SIGTSTP => signal_bit(libc::SIGCONT),
+        _ => 0,
+    };
+    let _ = FORWARD.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |waiting| {
+        Some((waiting & !taken_back) | signal_bit(signal))
+    });
+}
+
+/// The bit of signal `n`, 1 to 64, in a set of signals.
+const fn signal_bit(signal: i32) -> u64 {
+    1 << (signal - 1)
+}
+
+/// Ignores each signal of the set in the calling process. For a child between
+/// its fork and its exec, where little else is allowed: one system call each.
+fn ignore(mut signals: u64) {
+    while signals != 0 {
+        unsafe {
+            libc::signal(signals.trailing_zeros() as i32 + 1, libc::SIG_IGN);
+        }
+        signals &= signals - 1;
+    }
+}
+
+/// The signals the agent handles: the stop requests and those it passes on.
+fn handled_signals() -> libc::sigset_t {
+    let mut set: libc::sigset_t = unsafe { std::mem::zeroed() };
+    unsafe {
+        libc::sigemptyset(&mut set);
+    }
+    for signal in [libc::SIGINT, libc::SIGTERM]
+        .into_iter()
+        .chain(forwarded_signals())
+    {
+        unsafe {
+            libc::sigaddset(&mut set, signal);
+        }
+    }
+    set
+}
+
+/// Starts a thread that takes none of the agent's signals. The handlers then
+/// run on the supervising thread alone, so two signals are noted in the order
+/// in which the kernel handed them over.
+fn spawn_without_signals<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> thread::JoinHandle<T> {
+    let handled = handled_signals();
+    let mut before: libc::sigset_t = unsafe { std::mem::zeroed() };
+    // A new thread starts with the mask of the thread that creates it.
+    unsafe {
+        libc::pthread_sigmask(libc::SIG_BLOCK, &handled, &mut before);
+    }
+    let thread = thread::spawn(work);
+    unsafe {
+        libc::pthread_sigmask(libc::SIG_SETMASK, &before, std::ptr::null_mut());
+    }
+    thread
+}
+
+/// Every signal that can be caught and is not a stop request belongs to the
+/// application: an operator sends one to make a service reload, reopen its
+/// logs, dump its state, resize or pause. Left to their default action, most
+/// of them end or stop the agent, which cuts the capture short and leaves the
+/// application without an orderly shutdown: it runs on untraced, or the
+/// runtime kills it together with the container. So the agent hands them to
+/// the application's main process instead, which is where they would have
+/// arrived without it.
+///
+/// The exceptions are about the agent itself and stay with it: its children
+/// (SIGCHLD), and what the kernel raises against the process that caused it,
+/// which is a fault, an abort, a write to a closed pipe, a resource limit or
+/// terminal access from the background.
+fn forwarded_signals() -> impl Iterator<Item = i32> {
+    const KEPT: [i32; 17] = [
+        libc::SIGINT,
+        libc::SIGTERM,
+        libc::SIGKILL,
+        libc::SIGSTOP,
+        libc::SIGCHLD,
+        libc::SIGILL,
+        libc::SIGTRAP,
+        libc::SIGABRT,
+        libc::SIGBUS,
+        libc::SIGFPE,
+        libc::SIGSEGV,
+        libc::SIGSYS,
+        libc::SIGPIPE,
+        libc::SIGXCPU,
+        libc::SIGXFSZ,
+        libc::SIGTTIN,
+        libc::SIGTTOU,
+    ];
+    // The standard signals are 1 to 31 on every architecture. The C library
+    // keeps the first real-time signals for itself, so that range is asked for.
+    (1..32)
+        .filter(|signal| !KEPT.contains(signal))
+        .chain(libc::SIGRTMIN()..=libc::SIGRTMAX())
+}
+
 struct SignalGuard {
     previous: Vec<(i32, libc::sigaction)>,
+    /// The passed-on signals that were ignored before the agent handled them.
+    ignored: u64,
 }
 impl SignalGuard {
     fn install() -> io::Result<Self> {
         SIGNAL.store(0, Ordering::SeqCst);
+        FORWARD.store(0, Ordering::SeqCst);
         let mut guard = Self {
             previous: Vec::new(),
+            ignored: 0,
         };
-        for signal in [libc::SIGINT, libc::SIGTERM] {
+        let stop = [libc::SIGINT, libc::SIGTERM]
+            .into_iter()
+            .map(|signal| (signal, receive_signal as extern "C" fn(i32), false));
+        let forward =
+            forwarded_signals().map(|signal| (signal, forward_signal as extern "C" fn(i32), true));
+        for (signal, handler, passed_on) in stop.chain(forward) {
             let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
-            action.sa_sigaction = receive_signal as usize;
+            action.sa_sigaction = handler as *const () as usize;
             action.sa_flags = libc::SA_RESTART;
-            unsafe {
-                libc::sigemptyset(&mut action.sa_mask);
-            }
+            // No handler interrupts another: each signal is noted before the
+            // next one is looked at.
+            action.sa_mask = handled_signals();
             let mut old: libc::sigaction = unsafe { std::mem::zeroed() };
             if unsafe { libc::sigaction(signal, &action, &mut old) } < 0 {
                 return Err(io::Error::last_os_error());
+            }
+            if passed_on && old.sa_sigaction == libc::SIG_IGN {
+                guard.ignored |= signal_bit(signal);
             }
             guard.previous.push((signal, old));
         }
@@ -936,6 +1161,256 @@ mod tests {
         let (result, interrupted) = supervise_finishing(LINGER, ":", flush);
         assert!(result.unwrap_err().contains("did not stop and flush"));
         assert!(interrupted);
+    }
+
+    #[test]
+    fn operator_signals_reach_the_application_and_do_not_stop_the_run() {
+        let _lock = PROCESS_TESTS.lock().unwrap();
+        let _signals = SignalGuard::install().unwrap();
+        let directory = RunDirectory::new().unwrap();
+        let output =
+            Mutex::new(permissions::create_capture(&directory.path.join("capture.jsonl")).unwrap());
+        // The application, in its own process group as the helper starts it.
+        // It notes the two signals and keeps running. So does a child of it,
+        // which must not receive them.
+        let mut application = Command::new("/bin/sh");
+        application
+            .args([
+                "-c",
+                "trap ': > \"$1/got-hup\"' HUP; trap ': > \"$1/got-usr1\"' USR1; (trap ': > \"$1/child-signalled\"' HUP USR1; while :; do sleep 0.01; done) & : > \"$1/app-ready\"; while :; do sleep 0.01; done",
+                "application",
+            ])
+            .arg(&directory.path)
+            .process_group(0);
+        let application = application.spawn().unwrap().id() as i32;
+        while !directory.path.join("app-ready").exists() {
+            thread::sleep(POLL);
+        }
+        // Both arrive before the application has been announced, and wait.
+        unsafe {
+            libc::raise(libc::SIGHUP);
+            libc::raise(libc::SIGUSR1);
+        }
+        // The collector publishes the application once it is released, and
+        // reports a clean exit after the application has seen both signals,
+        // or after five seconds if they never arrive.
+        let script = format!(
+            "while [ ! -f \"$1/go\" ]; do sleep 0.01; done; printf {application} > \"$1/app-pid.tmp\"; mv \"$1/app-pid.tmp\" \"$1/app-pid\"; tries=0; while {{ [ ! -f \"$1/got-hup\" ] || [ ! -f \"$1/got-usr1\" ]; }} && [ $tries -lt 500 ]; do sleep 0.01; tries=$((tries + 1)); done; printf 0 > \"$1/status.tmp\"; mv \"$1/status.tmp\" \"$1/status\""
+        );
+        let collector = mock_collector(&script, &directory.path);
+        write_number(&directory.path.join("helper-pid"), collector).unwrap();
+        let (sender, receiver) = mpsc::channel();
+        sender.send(CollectorEvent::Ready).unwrap();
+        sender.send(CollectorEvent::Scope(collector)).unwrap();
+        let result = supervise(
+            collector,
+            &directory.path,
+            &receiver,
+            &output,
+            Duration::from_secs(1),
+            Duration::from_secs(5),
+            FLUSH,
+        );
+        // Neither signal was taken as a stop request: the run ended because
+        // the workload reported its own status.
+        assert_eq!(result, Ok(0));
+        assert!(directory.path.join("got-hup").exists());
+        assert!(directory.path.join("got-usr1").exists());
+        assert!(!directory.path.join("child-signalled").exists());
+        assert!(!directory.path.join("stop").exists());
+    }
+
+    #[test]
+    fn every_catchable_signal_is_passed_on_unless_it_is_a_stop_or_about_the_agent() {
+        let forwarded: Vec<i32> = forwarded_signals().collect();
+        for passed in [
+            libc::SIGHUP,
+            libc::SIGQUIT,
+            libc::SIGUSR1,
+            libc::SIGUSR2,
+            libc::SIGWINCH,
+            libc::SIGALRM,
+            libc::SIGVTALRM,
+            libc::SIGPROF,
+            libc::SIGIO,
+            libc::SIGURG,
+            libc::SIGPWR,
+            libc::SIGTSTP,
+            libc::SIGCONT,
+            libc::SIGRTMIN(),
+            libc::SIGRTMAX(),
+        ] {
+            assert!(
+                forwarded.contains(&passed),
+                "signal {passed} is not passed on"
+            );
+        }
+        for kept in [
+            libc::SIGINT,
+            libc::SIGTERM,
+            libc::SIGKILL,
+            libc::SIGSTOP,
+            libc::SIGCHLD,
+            libc::SIGSEGV,
+            libc::SIGBUS,
+            libc::SIGFPE,
+            libc::SIGILL,
+            libc::SIGTRAP,
+            libc::SIGSYS,
+            libc::SIGABRT,
+            libc::SIGPIPE,
+            libc::SIGXCPU,
+            libc::SIGXFSZ,
+            libc::SIGTTIN,
+            libc::SIGTTOU,
+        ] {
+            assert!(
+                !forwarded.contains(&kept),
+                "signal {kept} must stay with the agent"
+            );
+        }
+        // Each has its own bit in the set of signals waiting to be passed on.
+        let mut bits = 0u64;
+        for signal in &forwarded {
+            assert!((1..=64).contains(signal), "signal {signal} has no bit");
+            assert_eq!(
+                bits & (1 << (signal - 1)),
+                0,
+                "signal {signal} is listed twice"
+            );
+            bits |= 1 << (signal - 1);
+        }
+        // The 31 standard signals less the 17 that stay, and the real-time range.
+        let real_time = (libc::SIGRTMAX() - libc::SIGRTMIN() + 1) as usize;
+        assert_eq!(forwarded.len(), 14 + real_time);
+        // Installing a handler for every one of them works.
+        let _lock = PROCESS_TESTS.lock().unwrap();
+        drop(SignalGuard::install().unwrap());
+    }
+
+    #[test]
+    fn a_continue_takes_back_a_waiting_pause_and_a_pause_a_continue() {
+        let _lock = PROCESS_TESTS.lock().unwrap();
+        let waiting = |arrived: &[i32]| {
+            FORWARD.store(0, Ordering::SeqCst);
+            for signal in arrived {
+                forward_signal(*signal);
+            }
+            FORWARD.swap(0, Ordering::SeqCst)
+        };
+        let set = |signals: &[i32]| {
+            signals
+                .iter()
+                .fold(0, |set, signal| set | signal_bit(*signal))
+        };
+        // The one that came last decides whether the application runs. Passed
+        // on by number alone, a pause followed by a continue would stop it.
+        assert_eq!(
+            waiting(&[libc::SIGTSTP, libc::SIGCONT]),
+            set(&[libc::SIGCONT])
+        );
+        assert_eq!(
+            waiting(&[libc::SIGCONT, libc::SIGTSTP]),
+            set(&[libc::SIGTSTP])
+        );
+        assert_eq!(
+            waiting(&[libc::SIGTSTP, libc::SIGCONT, libc::SIGTSTP]),
+            set(&[libc::SIGTSTP])
+        );
+        // Other signals wait beside them, each once however often it came.
+        assert_eq!(
+            waiting(&[
+                libc::SIGHUP,
+                libc::SIGTSTP,
+                libc::SIGUSR1,
+                libc::SIGHUP,
+                libc::SIGCONT
+            ]),
+            set(&[libc::SIGHUP, libc::SIGUSR1, libc::SIGCONT])
+        );
+        // A number that is no signal changes nothing.
+        assert_eq!(waiting(&[0, 65, -1]), 0);
+    }
+
+    #[test]
+    fn a_signal_ignored_before_the_agent_started_is_ignored_again_by_its_children() {
+        let _lock = PROCESS_TESTS.lock().unwrap();
+        // One signal ignored, as nohup leaves SIGHUP, and one left alone.
+        let ignored_before = unsafe { libc::signal(libc::SIGUSR2, libc::SIG_IGN) };
+        let default_before = unsafe { libc::signal(libc::SIGUSR1, libc::SIG_DFL) };
+        let signals = SignalGuard::install().unwrap();
+        assert_ne!(signals.ignored & signal_bit(libc::SIGUSR2), 0);
+        assert_eq!(signals.ignored & signal_bit(libc::SIGUSR1), 0);
+        // What a program started from here ignores, by its own account.
+        let ignored_by_child = |again: u64| {
+            let mut child = Command::new("cat");
+            child.arg("/proc/self/status");
+            unsafe {
+                child.pre_exec(move || {
+                    ignore(again);
+                    Ok(())
+                });
+            }
+            let status = String::from_utf8(child.output().unwrap().stdout).unwrap();
+            let line = status
+                .lines()
+                .find_map(|line| line.strip_prefix("SigIgn:"))
+                .expect("SigIgn in /proc/self/status");
+            u64::from_str_radix(line.trim(), 16).unwrap()
+        };
+        // The agent's handler alone would hand the child the default action.
+        assert_eq!(ignored_by_child(0) & signal_bit(libc::SIGUSR2), 0);
+        // Started as the collector is, the child ignores it again, and
+        // nothing that was not ignored before.
+        let child = ignored_by_child(signals.ignored);
+        assert_ne!(child & signal_bit(libc::SIGUSR2), 0);
+        assert_eq!(child & signal_bit(libc::SIGUSR1), 0);
+        // Afterwards the agent's own process is as it was.
+        drop(signals);
+        let mut now: libc::sigaction = unsafe { std::mem::zeroed() };
+        unsafe {
+            libc::sigaction(libc::SIGUSR2, std::ptr::null(), &mut now);
+        }
+        assert_eq!(now.sa_sigaction, libc::SIG_IGN);
+        unsafe {
+            libc::signal(libc::SIGUSR2, ignored_before);
+            libc::signal(libc::SIGUSR1, default_before);
+        }
+    }
+
+    #[test]
+    fn signals_are_noted_one_at_a_time_on_the_supervising_thread() {
+        fn mask() -> libc::sigset_t {
+            let mut set: libc::sigset_t = unsafe { std::mem::zeroed() };
+            unsafe {
+                libc::pthread_sigmask(libc::SIG_BLOCK, std::ptr::null(), &mut set);
+            }
+            set
+        }
+        let holds = |set: &libc::sigset_t, signal| unsafe { libc::sigismember(set, signal) } == 1;
+        let _lock = PROCESS_TESTS.lock().unwrap();
+        let _signals = SignalGuard::install().unwrap();
+        // While one handler runs, the agent's other signals wait.
+        let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+        unsafe {
+            libc::sigaction(libc::SIGTSTP, std::ptr::null(), &mut action);
+        }
+        assert!(holds(&action.sa_mask, libc::SIGCONT));
+        assert!(holds(&action.sa_mask, libc::SIGTERM));
+        assert!(!holds(&action.sa_mask, libc::SIGSEGV));
+        // A thread started beside the supervisor takes none of them, and the
+        // thread that started it is left as it was.
+        let before = mask();
+        let inside = spawn_without_signals(mask).join().unwrap();
+        let after = mask();
+        for signal in [libc::SIGINT, libc::SIGTERM]
+            .into_iter()
+            .chain(forwarded_signals())
+        {
+            assert!(holds(&inside, signal), "signal {signal} is not held back");
+            assert_eq!(holds(&before, signal), holds(&after, signal));
+        }
+        assert!(!holds(&inside, libc::SIGSEGV));
     }
 
     #[test]

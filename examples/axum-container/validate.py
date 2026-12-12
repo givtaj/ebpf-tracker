@@ -2,6 +2,7 @@
 """Validate saved evidence from the real Axum/PostgreSQL container smoke."""
 import json
 import pathlib
+import re
 import sys
 
 root = pathlib.Path(sys.argv[1])
@@ -36,8 +37,26 @@ require([int(value) for value in status["Uid"].split()] == [10001] * 4,
         "application real/effective/saved/fs UIDs must all be 10001")
 require([int(value) for value in status["Gid"].split()] == [10001] * 4,
         "application real/effective/saved/fs GIDs must all be 10001")
-require(set(map(int, status["Groups"].split())) <= {10001},
-        "application must not retain unrelated supplementary groups")
+# Its own account's groups (10001 and 10002 in the image) and the one group
+# that Compose adds from outside (4242). Root's group must not come along.
+require(set(map(int, status["Groups"].split())) == {10001, 10002, 4242},
+        "application must have its account's groups and the group added from outside, and no other")
+require(identity["group_file"] == "fixture-group-file\n",
+        "application must read the file that only its supplementary group may read")
+environment = identity["environment"]
+require(environment["HOME"] == "/home/roots",
+        "application HOME must be its own account's, not the root launcher's")
+require(environment["USER"] in (None, "roots") and environment["LOGNAME"] in (None, "roots"),
+        "application USER and LOGNAME must not name the root launcher")
+# Docker made the container's output as root. The agent hands it to the
+# application's user, as Docker does for the user it starts a container as.
+require(identity["error_output_by_name"] is True,
+        f"application must be able to open /dev/stderr again by name: {identity['error_output_by_name']}")
+# Compose limits locked memory for the container. bpftrace 0.17 to 0.21 lift
+# their own limit before they start the application, which must still run
+# with the container's.
+require(identity["locked_memory_limit"] == ["4194304", "4194304"],
+        f"application must run with its container's limit on locked memory: {identity['locked_memory_limit']}")
 for capability in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"):
     require(int(status[capability], 16) == 0, f"application {capability} must be zero")
 require(status["NoNewPrivs"] == "1", "application must have no_new_privs")
@@ -157,6 +176,12 @@ for record in control_file_events:
 require(all(record["return_value"] >= 0 and record["errno"] == 0
             for record in open_events if record.get("file") == "/data/descendant-marker.txt"),
         "descendant opens must not inherit worker errors")
+# A launcher that drops the account's groups makes this open fail with EACCES,
+# and the capture then blames the application for the launcher's change.
+group_file_events = [record for record in open_events if record.get("file") == "/etc/fixture-group-file.txt"]
+require(group_file_events and all(record["return_value"] >= 0 and record["errno"] == 0
+                                  for record in group_file_events),
+        "the open that needs a supplementary group must be captured as a success")
 for record in syscalls:
     require(record.get("comm") not in {"outside-noise", "host-noise"}, "unrelated process leaked into trace")
     require(not any(marker in record.get("file", "") for marker in ("unrelated-noise-marker", "host-noise-marker")),
@@ -174,11 +199,27 @@ require(negative_cases == {"exit23": 23, "missing-command": 127, "missing-permis
         "required exit/permission cases were not verified")
 lifecycle = json.loads((root / "lifecycle/summary.json").read_text())
 require({name: result["exit_code"] for name, result in lifecycle.items()} == {
-    "ignore-term": 137, "sigint": 0, "collector-failure": 125,
+    "ignore-term": 137, "sigint": 0, "collector-failure": 125, "operator-signals": 0,
 }, "required signal/collector-failure cases were not verified")
 require(all(result["app_reaped"] for result in lifecycle.values()), "lifecycle case left its app running")
+# Two runs wrote into one directory with --output-dir: each must have left a
+# complete capture of its own, under the name it announced.
+run_captures = sorted((root / "output-dir/traces").iterdir())
+require(len(run_captures) == 2, "each run with --output-dir must leave its own capture")
+announced = [(root / f"output-dir/stderr-{run}.log").read_text() for run in (1, 2)]
+for capture in run_captures:
+    require(re.fullmatch(r"events-\d{8}T\d{6}Z-\d+(-\d+)?\.jsonl", capture.name),
+            f"unexpected capture name {capture.name}")
+    require(sum("capture file: " in line and line.endswith("/" + capture.name)
+                for log in announced for line in log.splitlines()) == 1,
+            f"exactly one run must announce {capture.name}")
+    run_records = [json.loads(line) for line in capture.read_text().splitlines()]
+    require(run_records and run_records[0].get("type") == "session"
+            and tuple(record.get("metric") for record in run_records[-len(total_names):]) == total_names,
+            f"{capture.name} must be a complete capture")
 capture_cases = json.loads((root / "capture/summary.json").read_text())
-require(set(capture_cases) == {"names", "threads", "sockets", "burst", "burst-small-buffer", "tasks", "stderr-gone"},
+require(set(capture_cases) == {"names", "threads", "sockets", "burst", "burst-small-buffer", "tasks", "stderr-gone",
+                               "terminal"},
         "required capture-accuracy cases were not verified")
 # The collector's release and the CPU count decide how much of a burst a
 # buffer holds, so the evidence has to say what the cases ran on.
@@ -204,6 +245,7 @@ summary = {
     "closing_totals": totals,
     "negative_cases": negative_cases,
     "lifecycle": lifecycle,
+    "output_dir_captures": [capture.name for capture in run_captures],
     "capture_host": capture_host,
     "capture_cases": capture_cases,
 }
