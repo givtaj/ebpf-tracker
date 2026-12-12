@@ -6,6 +6,7 @@ This file tracks notable repo changes in progress on this branch.
 
 ### Added
 
+- Public website: replay the two synthetic Axum file opens, compare their Linux results, and inspect each source record in the browser. The guide separates offline replay from Linux capture.
 - In-container agent: `--output-dir <directory>` writes each run's capture to a new `events-<UTC start time>-<agent PID>.jsonl` in that directory and prints its name, so a service that restarts no longer fails on the capture of its previous run.
 
 ### Fixed

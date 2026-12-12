@@ -108,6 +108,13 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ## Completed
 
+### Public website
+
+- 2026-12-12 | Task: Publish the approved public website to the existing Cloudflare Worker and verify the live investigation | Owner: Codex | Status: completed | Verification: All 12 files on [the public site](https://ebpf-tracker.givtaj.workers.dev/) matched the checked site directory. Chrome passed replay, control comparison, JSON, copy, navigation, keyboard, touch emulation, reduced motion and fallback checks. Automated axe checks passed in four states. | Output: `site/`
+- 2026-12-12 | Task: Check source integration and existing website branch overlap before publication | Owner: Codex review agent | Status: completed | Output: Draft PR #9 includes the older site with unrelated product work. Keep the redesigned site when reconciling those changes.
+- 2026-12-12 | Task: Redesign the public synthetic Axum investigation and check local previews | Owner: Codex | Status: completed locally | Verification: Playwright replay, filters, comparison, keyboard, touch emulation, copy actions, fallbacks and axe checks passed in Chrome. | Output: `site/`, `output/playwright/`
+- 2026-12-12 | Task: Verify public documentation, release, and fixture details for the site | Owner: Codex research agent | Status: completed | Verification: The alpha.5 fixture matches the tagged, main and site branch bytes. Published documentation confirms the replay and Linux capture prerequisites. | Output: review in chat
+
 ### Open-Source Alpha Hardening
 
 - 2026-09-27 | Task: Turn the current experimental workbench into a trustworthy open-source alpha by isolating trace scope, documenting the privileged runtime boundary, repairing CI/release delivery, and validating one supported end-to-end workflow | Owner: Codex | Status: completed | Verification: strict v0.1.1 release gate passed twice; 121 tests passed; live bpftrace runtime, descendant isolation, all three customer journeys, and synthetic platform-archive checks passed | Output: runtime/probe changes, CI/release updates, focused public docs, verification evidence
