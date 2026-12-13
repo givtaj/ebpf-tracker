@@ -59,6 +59,10 @@ const EXEC_PATH: &str = "str(args->filename)";
 /// path has shown the path of the agent's own helper.
 const PATH_CORRECTED: &str = "@agent_path_corrected";
 
+/// Kernel types that syscall tracepoints name and that bpftrace cannot find
+/// without BTF: see `script`.
+const NO_BTF_TYPES: &str = "#define rwf_t long\n";
+
 /// What the probe needs on bpftrace 0.23 to find out by itself where the path
 /// of a started program is: see `with_path_trial`.
 #[derive(Debug, PartialEq, Eq)]
@@ -71,10 +75,12 @@ pub(super) struct PathTrial {
 
 /// The probe script for this kernel and this bpftrace. `has_syscall` reports
 /// whether both the enter and exit tracepoints of an optional syscall exist.
-/// `path_trial` is only used where the release needs it.
+/// `path_trial` is only used where the release needs it. `has_btf` says
+/// whether the kernel publishes its types at `/sys/kernel/btf/vmlinux`.
 pub(super) fn script(
     version: Option<Version>,
     path_trial: Option<&PathTrial>,
+    has_btf: bool,
     has_syscall: impl Fn(&str) -> bool,
 ) -> String {
     let mut script = String::from(PROBE);
@@ -93,6 +99,15 @@ pub(super) fn script(
             script.push('\n');
             script.push_str(&WRITE_PROBE.replace("SYSCALL", syscall));
         }
+    }
+    // Without BTF, bpftrace builds each tracepoint's arguments from its
+    // tracefs format, and pwritev2's `rwf_t flags` names a type that is not in
+    // bpftrace's headers, so the whole probe failed to compile on kernels
+    // built without BTF, Raspberry Pi OS's among them. The probe never reads
+    // `flags`; the field is 8 bytes, as every syscall argument is. With BTF the
+    // kernel's own typedef is used, which this name would break.
+    if !has_btf && has_syscall("pwritev2") {
+        script.insert_str(0, NO_BTF_TYPES);
     }
     if version.is_some_and(|version| version >= IGNORED_RESULTS_WARN) {
         script = script.replace("delete(", "_ = delete(");
@@ -398,7 +413,7 @@ mod tests {
 
     #[test]
     fn script_hooks_only_the_open_syscalls_the_kernel_offers() {
-        let minimal = script(None, None, |_| false);
+        let minimal = script(None, None, true, |_| false);
         assert!(minimal.contains("tracepoint:syscalls:sys_enter_openat\n"));
         assert!(minimal.contains("tracepoint:syscalls:sys_exit_openat\n"));
         assert!(!minimal.contains("sys_enter_open\n"));
@@ -406,11 +421,11 @@ mod tests {
         assert!(!minimal.contains("sys_enter_creat\n"));
 
         // arm64: no open and no creat.
-        let arm64 = script(None, None, |syscall| syscall == "openat2");
+        let arm64 = script(None, None, true, |syscall| syscall == "openat2");
         assert!(arm64.contains("sys_exit_openat2\n"));
         assert!(!arm64.contains("sys_enter_creat\n"));
 
-        let full = script(None, None, |_| true);
+        let full = script(None, None, true, |_| true);
         for expected in [
             "tracepoint:syscalls:sys_enter_open\n",
             "tracepoint:syscalls:sys_exit_open\n",
@@ -433,7 +448,7 @@ mod tests {
     fn an_exec_from_a_thread_gives_up_its_old_task_entry_before_it_takes_one() {
         // With a full task table the process ID fits only in the entry that
         // the thread's old ID gives up. A miss has to be counted.
-        let script = script(None, None, |_| true);
+        let script = script(None, None, true, |_| true);
         let exec = &script[script
             .find("tracepoint:sched:sched_process_exec\n")
             .unwrap()..];
@@ -445,14 +460,26 @@ mod tests {
     }
 
     #[test]
+    fn script_names_pwritev2_flags_type_only_without_btf() {
+        // Raspberry Pi OS kernels have no BTF; bpftrace 0.17 then failed with
+        // "unknown type name 'rwf_t'" for sys_enter_pwritev2.
+        let no_btf = script(None, None, false, |_| true);
+        assert!(no_btf.starts_with(NO_BTF_TYPES));
+        assert!(no_btf.contains("sys_enter_pwritev2\n"));
+        assert_eq!(no_btf.matches("#define").count(), 1);
+        assert!(!script(None, None, true, |_| true).contains("#define"));
+        assert!(!script(None, None, false, |_| false).contains("#define"));
+    }
+
+    #[test]
     fn script_hooks_every_call_that_sends_bytes_where_the_kernel_has_it() {
-        let minimal = script(None, None, |_| false);
+        let minimal = script(None, None, true, |_| false);
         assert!(minimal.contains("tracepoint:syscalls:sys_enter_write\n"));
         assert!(minimal.contains("tracepoint:syscalls:sys_exit_write\n"));
         assert!(!minimal.contains("sys_enter_sendto\n"));
         assert_eq!(minimal.matches("printf(\"write pid=").count(), 1);
 
-        let full = script(None, None, |_| true);
+        let full = script(None, None, true, |_| true);
         for syscall in WRITE_SYSCALLS {
             for half in ["enter", "exit"] {
                 let probe = format!("tracepoint:syscalls:sys_{half}_{syscall}\n");
@@ -485,7 +512,7 @@ mod tests {
 
     #[test]
     fn one_probe_text_serves_every_release_but_two() {
-        let classic = script(None, None, |_| true);
+        let classic = script(None, None, true, |_| true);
         for version in [
             Version(0, 17),
             Version(0, 20),
@@ -493,7 +520,7 @@ mod tests {
             Version(0, 24),
         ] {
             assert_eq!(
-                script(Some(version), Some(&trial(20)), |_| true),
+                script(Some(version), Some(&trial(20)), true, |_| true),
                 classic,
                 "{version:?}"
             );
@@ -532,9 +559,9 @@ mod tests {
 
     #[test]
     fn bpftrace_0_25_is_told_that_no_answer_is_wanted_from_a_removal() {
-        let classic = script(None, None, |_| true);
+        let classic = script(None, None, true, |_| true);
         for version in [Version(0, 25), Version(0, 26), Version(1, 0)] {
-            let newer = script(Some(version), Some(&trial(20)), |_| true);
+            let newer = script(Some(version), Some(&trial(20)), true, |_| true);
             assert_eq!(newer.matches("_ = delete(@agent_").count(), 30);
             assert_eq!(newer.replace("_ = delete(", "delete("), classic);
         }
@@ -542,8 +569,8 @@ mod tests {
 
     #[test]
     fn on_bpftrace_0_23_the_probe_tries_out_where_the_exec_path_is() {
-        let classic = script(None, None, |_| true);
-        let tried = script(Some(Version(0, 23)), Some(&trial(20)), |_| true);
+        let classic = script(None, None, true, |_| true);
+        let tried = script(Some(Version(0, 23)), Some(&trial(20)), true, |_| true);
         // Three offsets back from event + 4 * 20, held against the helper's
         // path once, before anything is printed.
         let trial_lines = "    if (strncmp(str(args->filename - 60), \"/tmp/ebpf-tracker-agent.Ab12cd/workload-helper\", 46) == 0) {\n      @agent_path_corrected = 1;\n    }\n";
@@ -575,13 +602,15 @@ mod tests {
         assert_eq!(tried.matches("str(args->filename - 60)").count(), 3);
         assert_eq!(tried.matches("@agent_path_corrected").count(), 4);
         // Another layout moves the corrected address with it.
-        assert!(script(Some(Version(0, 23)), Some(&trial(32)), |_| true)
-            .contains("str(args->filename - 96)"));
+        assert!(
+            script(Some(Version(0, 23)), Some(&trial(32)), true, |_| true)
+                .contains("str(args->filename - 96)")
+        );
         // The pointer a program passes to execve is not that kind of field.
         assert!(tried.contains("@agent_path[tid] = args->filename;"));
         // Without a layout to go by, the text stays as it is, and the start-up
         // check refuses a collector that reads the path wrongly.
-        assert_eq!(script(Some(Version(0, 23)), None, |_| true), classic);
+        assert_eq!(script(Some(Version(0, 23)), None, true, |_| true), classic);
     }
 
     #[test]
@@ -602,7 +631,7 @@ mod tests {
         // A limit of 32 bytes keeps 31 of a string.
         let short = limited("32").path_trial(Some(20), HELPER).unwrap();
         assert_eq!(short.expected.as_bytes(), &HELPER[..31]);
-        assert!(script(Some(Version(0, 23)), Some(&short), |_| true)
+        assert!(script(Some(Version(0, 23)), Some(&short), true, |_| true)
             .contains("\"/tmp/ebpf-tracker-agent.Ab12cd/\", 31) == 0"));
         // Nothing to go by: no layout, no bytes, or a path that the script
         // could not quote as it is.
