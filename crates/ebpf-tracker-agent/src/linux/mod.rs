@@ -231,7 +231,8 @@ fn run_inner(options: Options) -> Result<i32, String> {
         tracing.exec_path_offset(),
         helper.as_os_str().as_encoded_bytes(),
     );
-    let script = bpftrace::script(version, path_trial.as_ref(), |syscall| {
+    let has_btf = Path::new("/sys/kernel/btf/vmlinux").exists();
+    let script = bpftrace::script(version, path_trial.as_ref(), has_btf, |syscall| {
         tracing.has_syscall(syscall)
     });
     write_private(&probe, script.as_bytes())
