@@ -3,6 +3,7 @@
 This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
+- Use the eBPF spelling on the site and in both readers while preserving the ebpf-tracker command. Link the official introduction from the capture guide.
 - Add a searchable session map to the live viewer, replay and offline reports. Inspect calls by command, PID, path, address or link, then open the selection in the timeline.
 - Update the walkthrough and review notes with the new inspector, session overview, phone navigation and keyboard checks.
 - Make same-time calls individually selectable and compare connection counts by address, with a chart for the largest difference.

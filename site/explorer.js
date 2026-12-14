@@ -51,7 +51,7 @@ function excerpt(sample) {
 const stories = {
   retry: {
     events: excerpt(retrySample), targets: [1, 3], title: ["One request.", "Two attempts."],
-    question: "See the Linux calls behind a containerized app. In this trace, a Node API writes 179 bytes to the same address twice, just 6 ms apart.",
+    question: "See which files your container opens and where it connects. Here, a Node API writes 179 bytes to the same address twice, 6 ms apart.",
     origin: "Test capture", label: "Network calls",
     context: "In this test, a mock email provider dropped the first reply to POST /notify. The API retried. The trace has no request IDs.",
     timing: "From api-perrequest.jsonl. Playback is slowed down. Times start at capture."

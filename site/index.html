@@ -7,7 +7,7 @@
   <meta name="description" content="Inspect Linux system calls from a container. Replay a network retry and a failed file open, compare the results and see the original JSON.">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
-  <title>ebpf-tracker · Explore Linux system calls</title>
+  <title>eBPF Tracker · Trace Linux system calls with eBPF</title>
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <link rel="preload" href="fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
@@ -37,7 +37,7 @@
   </svg>
   <a class="skip" href="#main">Skip to content</a>
   <header class="wrap row">
-    <a class="brand" href="#top"><img src="mark.svg" alt="" width="34" height="34">ebpf-tracker</a>
+    <a class="brand" href="#top"><img src="mark.svg" alt="" width="34" height="34"><span><b>eBPF</b> Tracker</span></a>
     <nav aria-label="Main navigation">
       <a href="#explorer">Explorer</a>
       <a class="cases-link" href="#cases">Use cases</a>
@@ -48,9 +48,9 @@
   <main id="main">
     <section class="hero wrap" aria-labelledby="headline">
       <div class="intro">
-        <p class="eyebrow"><svg aria-hidden="true" viewBox="0 0 32 20"><path d="M1 11h7l4-9 6 16 4-10 3 3h6"/></svg> Linux syscall tracing</p>
+        <p class="eyebrow"><svg aria-hidden="true" viewBox="0 0 32 20"><path d="M1 11h7l4-9 6 16 4-10 3 3h6"/></svg> Linux syscall tracing with eBPF</p>
         <h1 id="headline">One request.<br><span>Two attempts.</span></h1>
-        <p class="question">See the Linux calls behind a containerized app. In this trace, a Node API writes 179 bytes to the same address twice, just 6 ms apart.</p>
+        <p class="question">See which files your container opens and where it connects. Here, a Node API writes 179 bytes to the same address twice, 6 ms apart.</p>
         <div class="actions">
           <button class="primary js" data-play><svg aria-hidden="true"><use href="#play"/></svg><span>Replay trace</span></button>
           <a id="inspect" href="#explorer">Explore events <svg aria-hidden="true"><use href="#down"/></svg></a>
@@ -175,14 +175,17 @@
           <h3><svg aria-hidden="true"><use href="#layers"/></svg>Capture on Linux</h3>
           <p>To record your own Axum API, use an isolated, trusted development or CI host running native Linux amd64 or arm64 with working eBPF and tracefs.</p>
           <p>The agent needs privileged Docker and host PID access. Install the matching runtime in a Debian 12 Bookworm app image with an existing non-root app user.</p>
-          <p>The capture covers the process tree for the session. It doesn’t link calls to individual HTTP requests.</p>
-          <a href="https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.6/docs/in-container.md">Read the capture guide <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
+          <p>The agent uses eBPF to record system calls from the app and its child processes. The trace doesn’t link calls to individual HTTP requests.</p>
+          <div class="links">
+            <a href="https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.6/docs/in-container.md">Read the capture guide <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
+            <a href="https://ebpf.io/what-is-ebpf/">What is eBPF? <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
+          </div>
         </article>
       </div>
     </section>
   </main>
   <footer class="wrap row">
-    <a class="brand" href="#top"><img src="mark.svg" width="28" height="28" alt="">ebpf-tracker</a>
+    <a class="brand" href="#top"><img src="mark.svg" width="28" height="28" alt=""><span><b>eBPF</b> Tracker</span></a>
     <p class="credits">Built by <a href="https://givtaj.github.io/">Aidin Givtaj</a> · <a href="https://givtaj.github.io/projects/ebpf-tracker/">Case study</a></p>
     <a href="https://github.com/givtaj/ebpf-tracker">GitHub repository <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
   </footer>
