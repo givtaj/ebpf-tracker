@@ -41,7 +41,7 @@ kinds remain entry-only.
 
 ### Agent Events
 
-From the release after alpha.5, the in-container agent no longer prints the
+From alpha.6, the in-container agent no longer prints the
 lines above. It runs bpftrace with `-f json`, reads every message as bytes and
 passes the text of each printf message to `parse_agent_event`:
 
@@ -151,7 +151,7 @@ an HTTP response, request attribution, file contents, or later read success.
 Other syscall events still describe attempts, and timestamps still represent
 collector parser receipt rather than kernel entry/exit times.
 
-From the release after alpha.5, agent `execve` records describe a completed
+From alpha.6, agent `execve` records describe a completed
 exec and carry `file`, `return_value` and `errno` as well:
 
 ```json

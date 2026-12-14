@@ -4,6 +4,8 @@ This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
 
+## v0.2.0-alpha.6 - 2026-12-14
+
 ### Added
 
 - In-container agent: `--output-dir <directory>` writes each run's capture to a new `events-<UTC start time>-<agent PID>.jsonl` in that directory and prints its name, so a service that restarts no longer fails on the capture of its previous run.
@@ -35,6 +37,7 @@ This file tracks notable repo changes in progress on this branch.
 
 ### Documentation
 
+- Add the source of the [public website](https://ebpf-tracker.givtaj.workers.dev/) in `site/`, and link the website and its case study from the README.
 - List the bpftrace releases the agent was run with, and what differs on the newer ones, in the [capture guide](docs/in-container.md#other-bpftrace-releases): program paths on 0.23, the cost of 1,024-byte paths in the output buffer, and the string limits that 0.25.0 accepts.
 - State in the [capture guide](docs/in-container.md#when-tracing-breaks-while-the-application-runs) what the agent does when tracing breaks while the application runs: it stops the application and exits with status 125 when the collector ends or a record cannot be written. The guide also says how fast a capture file grows, because a full trace volume is the likely cause.
 - Describe the closing totals, the limits that remain and the capture defects of the published alpha.5 package in the [capture guide](docs/in-container.md#check-that-a-capture-is-complete) and the alpha scope.
