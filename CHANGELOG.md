@@ -3,6 +3,7 @@
 This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
+- Viewer analysis groups every program, failed open and address, tracks writes by PID and descriptor and distinguishes pending connections from failed attempts.
 
 ## v0.2.0-alpha.6 - 2026-12-14
 

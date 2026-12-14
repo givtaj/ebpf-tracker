@@ -12,6 +12,13 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ## Active
 
+### Trace reading redesign
+
+- 2026-12-14 | Redesign the offline viewer and report, verify replay, live mode and all captures | Codex | Running | `crates/ebpf-tracker-viewer/`, `scripts/render-trace-report.js`
+- 2026-12-14 | Extend the public explorer with the retry trace and align the site | Site agent | Running | `site/`
+- 2026-12-14 | Capture original desktop and phone baselines | Screenshot agent | Completed | `output/playwright/before/`
+- 2026-12-14 | Cross-check trace attribution and outcome semantics | Data reviewer | Completed | Viewer tests and review note
+
 ### Alpha.6 release
 
 - 2026-12-14 | Task: Publish the capture-trust, application-identity, collector-version and no-BTF changes as alpha.6 | Owner: Claude Code | Status: release preparation. CI on `main` passed at `957f314` before the version bump. | Output: tagged release, public archives and alpha validation record

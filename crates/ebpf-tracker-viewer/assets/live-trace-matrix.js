@@ -1448,6 +1448,181 @@ function isNoiseBasename(file) {
   );
 }
 
+// Shared by the browser, offline reports and Node tests. Preserve record order:
+// a write can follow a connect within the very same millisecond.
+function parseCapture(text, focusComm) {
+  const records = [];
+  let skipped = 0;
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let record;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      skipped++;
+      continue;
+    }
+    if (!isTraceRecord(record)) {
+      skipped++;
+      continue;
+    }
+    if (focusComm && record.type === "syscall" && record.comm !== focusComm) continue;
+    records.push(record);
+  }
+  return { records, skipped };
+}
+
+function isTraceRecord(record) {
+  return record?.type === "session" ||
+    (record?.type === "syscall" && typeof record.kind === "string") ||
+    (record?.type === "aggregate" && typeof record.metric === "string" &&
+      Number.isSafeInteger(record.value) && record.value >= 0);
+}
+
+function captureTime(record) {
+  const time = record?.timestamp_unix_ms;
+  return Number.isSafeInteger(time) && time >= 0 && time <= 8640000000000000 ? time : null;
+}
+
+function resultOf(event) {
+  const { kind, return_value: value, errno } = event;
+  const outcome = openOutcome(event);
+  if (outcome.status === "unknown") return { status: "unknown", label: "Outcome unknown" };
+  if (kind === "connect" && (errno === 115 || errno === 114)) {
+    return { status: "pending", label: errno === 115 ? "EINPROGRESS" : "EALREADY" };
+  }
+  if (outcome.status === "failed") {
+    const label = outcome.label.replace("File open failed", "System call failed");
+    return { status: "failed", label };
+  }
+  const labels = { open_at: `Opened · fd ${value}`, execve: "Started", connect: "Connected", write: `${value} B` };
+  return { status: "succeeded", label: Object.hasOwn(labels, kind) ? labels[kind] : `Returned ${value}` };
+}
+
+function analyzeCapture(records) {
+  const descriptors = new Map();
+  const metrics = new Map();
+  const rows = [];
+  let start = null;
+  let end = null;
+  for (const record of records) {
+    const time = captureTime(record);
+    if (time === null) continue;
+    start = Math.min(start ?? time, time);
+    end = Math.max(end ?? time, time);
+  }
+  for (const [index, raw] of records.entries()) {
+    if (raw.type === "aggregate") metrics.set(raw.metric, raw.value);
+    if (raw.type === "session") descriptors.clear();
+    if (raw.type !== "syscall") continue;
+    const { kind, pid, fd, return_value: value } = raw;
+    const file = typeof raw.file === "string" ? raw.file : "";
+    const comm = typeof raw.comm === "string" && raw.comm || "unknown";
+    const address = typeof raw.address === "string" ? raw.address : "";
+    const time = captureTime(raw);
+    const row = {
+      id: rows.length, index, raw, kind, comm, file, address,
+      time: time === null ? null : time - start,
+      ...resultOf(raw)
+    };
+    const hasPid = Number.isSafeInteger(pid) && pid >= 0;
+    if (hasPid && !descriptors.has(pid)) descriptors.set(pid, new Map());
+    const table = descriptors.get(pid);
+    const hasFd = Number.isSafeInteger(fd) && fd >= 0;
+    if (kind === "execve" && row.status !== "failed") table?.clear();
+    if (kind === "open_at" && row.status === "succeeded") table?.set(value, row);
+    if (kind === "connect" && hasFd) {
+      table?.delete(fd);
+      if (row.status === "succeeded" || row.status === "pending") table?.set(fd, row);
+    }
+    if (kind === "write") {
+      const match = hasFd && table?.get(fd);
+      row.origin = match || null;
+      row.address = match?.address || "";
+      row.file = match?.file || "";
+      row.bytes = row.status === "succeeded" ? value : row.status === "failed" ? 0 : null;
+    }
+    if (kind === "open_at" && row.status === "failed") {
+      const dir = file.slice(0, Math.max(0, file.lastIndexOf("/"))) || (file.startsWith("/") ? "/" : ".");
+      row.directory = dir;
+      row.probe = raw.errno === 2 && comm === "git" && /(^|\/)\.git(\/|$)/.test(file);
+    }
+    rows.push(row);
+  }
+  return { rows, start, end, duration: start === null ? 0 : end - start, metrics };
+}
+
+// Restrict the event list only after resolving descriptors. Filtering out a
+// connect must never change where a subsequent write appears to have gone.
+function summarize(rows) {
+  const programs = new Map();
+  const network = new Map();
+  const files = new Map();
+  const failures = new Map();
+  const counts = new Map();
+  const failedExecs = [];
+  const opens = { failed: 0, succeeded: 0, unknown: 0 };
+  let unmatched = 0;
+  function group(map, key, initial) {
+    if (!map.has(key)) map.set(key, { rows: [], ...initial });
+    return map.get(key);
+  }
+  for (const row of rows) {
+    const { kind, comm, file, status, address, directory, probe } = row;
+    counts.set(kind, (counts.get(kind) || 0) + 1);
+    const program = group(programs, comm, { comm, starts: 0 });
+    program.rows.push(row);
+    if (kind === "execve") {
+      if (status === "failed") failedExecs.push(row);
+      if (status === "succeeded") program.starts++;
+    }
+    if (kind === "open_at") {
+      opens[status]++;
+      if (status === "failed") {
+        const key = JSON.stringify([probe, comm, directory]);
+        group(failures, key, { comm, directory, probe }).rows.push(row);
+      }
+    }
+    if (kind === "connect" || (kind === "write" && row.origin?.kind === "connect")) {
+      const peer = group(network, address, {
+        address, connects: 0, failed: 0, pending: 0, unknown: 0, bytes: 0, writes: [], first: null, last: null
+      });
+      peer.rows.push(row);
+      if (kind === "connect") {
+        peer.connects++;
+        if (status !== "succeeded") peer[status]++;
+        if (row.time !== null) {
+          peer.first = Math.min(peer.first ?? row.time, row.time);
+          peer.last = Math.max(peer.last ?? row.time, row.time);
+        }
+      } else {
+        peer.bytes += row.bytes ?? 0;
+        peer.writes.push(row);
+      }
+    } else if (file && (kind === "open_at" || kind === "write")) {
+      const entry = group(files, file, { file, bytes: 0, writes: 0, opens: 0 });
+      entry.rows.push(row);
+      if (kind === "open_at") entry.opens++;
+      else if (row.bytes > 0) {
+        entry.writes++;
+        entry.bytes += row.bytes;
+      }
+    } else if (kind === "write") {
+      unmatched++;
+    }
+  }
+  const byCount = (a, b) => b.rows.length - a.rows.length;
+  const written = [...files.values()].filter(item => item.writes)
+    .sort((a, b) => Number(/(^|\/)\.git\//.test(a.file)) - Number(/(^|\/)\.git\//.test(b.file)) || b.bytes - a.bytes);
+  return {
+    counts, opens, failedExecs, unmatched, written,
+    files: [...files.values()].sort(byCount), programs: [...programs.values()].sort(byCount),
+    network: [...network.values()].sort((a, b) => b.connects - a.connects),
+    failures: [...failures.values()].sort((a, b) => Number(a.probe) - Number(b.probe) || byCount(a, b))
+  };
+}
+
+
 function renderHtml() {
   return `<!doctype html>
 <html lang="en">
@@ -3613,4 +3788,4 @@ function renderHtml() {
 </html>`;
 }
 
-module.exports = { createState, handleTraceRecord, buildSnapshot, clearTraceState, openOutcome, renderHtml };
+module.exports = { createState, handleTraceRecord, buildSnapshot, clearTraceState, openOutcome, renderHtml, analyzeCapture, summarize, parseCapture };
