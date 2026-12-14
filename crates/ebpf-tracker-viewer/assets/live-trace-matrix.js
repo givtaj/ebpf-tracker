@@ -1468,8 +1468,92 @@ function summarize(rows) {
   };
 }
 
+
+
+// Project the same resolved rows as the table. An edge always represents
+// events shared by its endpoints, never process ancestry or packet delivery.
+function buildSessionMap(input, { query = "", filter = "all", pin = null } = {}) {
+  const term = query.trim().toLowerCase();
+  const rows = input.filter(r =>
+    (filter !== "failed" || r.status === "failed") && (filter !== "writes" || r.kind === "write") &&
+    (!term || [r.comm, r.raw.pid, r.address, r.file, r.kind === "open_at" ? "openat" : r.kind,
+      r.raw.fd == null ? "" : "fd " + r.raw.fd, r.label].some(v => String(v ?? "").toLowerCase().includes(term))));
+  const commands = new Map(), paths = new Map(), addresses = new Map(), unknown = [];
+  function add(map, name, r) {
+    if (!map.has(name)) map.set(name, []);
+    map.get(name).push(r);
+  }
+  for (const r of rows) {
+    add(commands, r.comm, r);
+    if (r.kind === "connect" || r.origin?.kind === "connect") add(addresses, r.address, r);
+    else if (r.file && (r.kind === "open_at" || r.kind === "write")) add(paths, r.file, r);
+    else if (r.kind === "write") unknown.push(r);
+  }
+  function node(type, title, rows, items = null) {
+    return { type, title, rows, items, key:JSON.stringify([type, title, Boolean(items)]),
+      failed:rows.filter(r => r.status === "failed").length,
+      writes:rows.filter(r => r.kind === "write").length,
+      bytes:rows.reduce((sum,r) => sum + (r.bytes || 0), 0) };
+  }
+  const bySize = (a,b) => b.rows.length - a.rows.length;
+  const entries = (map, type) => [...map].map(([key, rows]) => node(type, key, rows));
+  const group = (title, items) => node(items[0].type, title,
+    items.flatMap(item => item.rows).sort((a,b) => a.index - b.index), items);
+  function compact(items, max, label) {
+    items.sort((a,b) => Number(b.key === pin) - Number(a.key === pin));
+    if (items.length <= max) return items;
+    // Keep every original item accessible, including when combining folders.
+    const rest = items.splice(max-1).flatMap(item => item.items || [item]);
+    return [...items, group(label, rest)];
+  }
+  const programs = compact(entries(commands, "program").sort(bySize), 6, "Other commands");
+  const peers = compact(entries(addresses, "peer").sort(bySize), 4, "Other addresses");
+  const unmatched = unknown.length ? node("unknown", "Unmatched writes", unknown) : null;
+  const allFiles = entries(paths, "file");
+  const buckets = new Map(), singles = [];
+  for (const file of allFiles) {
+    const path = file.title;
+    let category;
+    if (/(^|\/)\.git(\/|$)/.test(path)) category = ".git";
+    else if (/(^|\/)node_modules(\/|$)/.test(path)) category = "node_modules";
+    else if (/^\/(lib\d*|etc|usr|proc|opt|sys|dev|var)\//.test(path)) category = "System paths";
+    if (allFiles.length <= 6 || !category || file.key === pin) singles.push(file);
+    else add(buckets, category, file);
+  }
+  const ordered = singles.sort((a,b) => Number(b.bytes > 0) - Number(a.bytes > 0) || b.bytes - a.bytes || bySize(a,b));
+  const folders = [...buckets].map(([key, items]) =>
+    items.length === 1 ? items[0] : group(key, items.sort(bySize)));
+  const featured = Math.max(2, 4 - folders.length);
+  const files = compact([...ordered.slice(0, featured), ...folders, ...ordered.slice(featured)], 5, "Other files");
+  const targets = [...files, ...peers, ...(unmatched ? [unmatched] : [])];
+  const nodes = [...programs, ...targets], edges = [];
+  const byCommand = new Map();
+  for (const program of programs) {
+    for (const r of program.rows) byCommand.set(r.comm, program);
+  }
+  for (const target of targets) {
+    const links = new Map();
+    for (const row of target.rows) add(links, byCommand.get(row.comm), row);
+    for (const [program, rows] of links) {
+      const key = JSON.stringify([program.key, target.key]);
+      edges.push({ program, target, key, rows, type:"edge", title:program.title + " · " + (target.title || "Unknown address") });
+    }
+  }
+  return { rows, programs, files, peers, unmatched, edges, nodes,
+    counts:{ programs:commands.size, files:paths.size, peers:addresses.size } };
+}
+
 function icon(name) {
   const paths = {
+    map: "M3 9h6v6H3z M15 3h6v6h-6z M15 15h6v6h-6z M9 12h3V6h3 M12 12v6h3",
+    terminal: "M4 5l7 7-7 7m9-1h7",
+    socket: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M3 12h18 M12 3q-8 9 0 18M12 3q8 9 0 18",
+    folder: "M3 6q0-2 2-2h5l2 3h7q2 0 2 2v9q0 2-2 2H5q-2 0-2-2z M3 10h18",
+    git: "M6 4v11m0 0a3 3 0 1 1 0 6 3 3 0 1 1 0-6m0 0q11 0 11-6m0 0a3 3 0 1 1 0-6 3 3 0 1 1 0 6",
+    layers: "m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5",
+    path: "M4 12h16 M4 12l4-4M4 12l4 4m12-4-4 4m4-4-4-4",
+    plus: "M5 12h14M12 5v14", minus:"M5 12h14",
+    remove: "M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3m-5 5v6m4-6v6",
     library: "M4 4v16M9 4v16m5-15 5 15",
     compare: "M4 7h15m-4-4 4 4-4 4m5 6H5m4-4-4 4 4 4",
     program: "M3 4h18v16H3z M7 9l3 3-3 3m6 0h4",
@@ -1498,7 +1582,7 @@ function renderHtml(report = null) {
   // The Rust launcher embeds just this file. Keep the actual browser functions
   // executable as JavaScript so Node tests and reports use the same code.
   const helpers = [icon, parseCapture, isTraceRecord, captureTime, openOutcome,
-    resultOf, analyzeCapture, summarize, traceReader].join("\n\n");
+    resultOf, analyzeCapture, summarize, buildSessionMap, traceReader].join("\n\n");
   // Parse as JSON (not an object literal) and never let a path close the script.
   const data = JSON.stringify(JSON.stringify(report)).replaceAll("<", "\\u003c");
   return `<!doctype html>
@@ -1587,11 +1671,11 @@ article .item small { overflow:hidden; text-overflow:ellipsis }
 .foot,.foot a,.text { justify-content:start; gap:5px; overflow-wrap:anywhere; text-align:left; font-size:13px }
 .foot { margin-top:5px }
 .foot a:hover,.text:hover { text-decoration:underline }
-.peer { display:block; padding:6px 0; font-size:12px; line-height:1.6; font-weight:470; color:var(--muted) }
-.peer+.peer { border-top:1px dashed var(--edge); padding-top:10px; margin-top:3px }
-.peer code { color:var(--ink); font-size:13px; font-weight:600 }
-.peer b { color:var(--blue); font-size:14px }
-.peer strong { color:var(--soft); font-weight:610 }
+.item.peer { display:block; padding:6px 0; font-size:12px; line-height:1.6; font-weight:470; color:var(--muted) }
+.item.peer+.item.peer { border-top:1px dashed var(--edge); padding-top:10px; margin-top:3px }
+.item.peer code { color:var(--ink); font-size:13px; font-weight:600 }
+.item.peer b { color:var(--blue); font-size:14px }
+.item.peer strong { color:var(--soft); font-weight:610 }
 .timeline { grid-column:2/4; margin:var(--gap); padding:13px 20px 14px; background:linear-gradient(112deg,#111f3d,#0c172e 75%); color:#f7fbff; border-radius:13px; box-shadow:0 3px 6px #101c3712 }
 .time-head { gap:18px }
 .time-head small { margin-left:3px; font-size:12px; color:#bcd3f6; font-weight:500; letter-spacing:0 }
@@ -1734,7 +1818,7 @@ form [role=alert] { color:var(--hot) }
   header .tools button:not(#health) span,#metadata span:nth-child(4) { display:none }
   header .tools button:not(#health) { padding:0 9px }
   #health { max-width:215px; white-space:normal; margin:0 }
-  .peer code { font-size:12px }
+  .item.peer code { font-size:12px }
 }
 @media (min-width:1031px) and (max-height:820px) {
   .brand { height:65px }
@@ -1814,8 +1898,8 @@ form [role=alert] { color:var(--hot) }
   #speed { margin:0; padding:5px 2px }
   #answers { display:block }
   article { padding:12px 16px; border-inline:0 }
-  .peer { padding-block:4px }
-  .peer code { font-size:13px }
+  .item.peer { padding-block:4px }
+  .item.peer code { font-size:13px }
   .filters { flex-wrap:wrap; height:auto; padding-block:10px }
   .search { width:100% }
   .search input,form input { font-size:16px }
@@ -1849,6 +1933,231 @@ article .item code.cut { font-size:12px }
 article .item b { flex-shrink:0 }
 .warn .item small { flex-shrink:0; max-width:42% }
 #rows button.columns { scroll-margin-block:39px }
+
+/* Session map */
+#map-toggle { color:#1648c3; background:#f1f5ff; border-color:#cdddfa }
+#map-toggle:hover { background:#e2ecff }
+#session-map { display:grid; flex:1; min-height:0; grid-template-columns:minmax(0,1fr) clamp(322px,25.5vw,418px);
+  grid-template-rows:auto minmax(0,1fr); position:relative }
+.map-toolbar { display:flex; align-items:center; gap:12px; padding:16px 24px; grid-column:1/-1;
+  background:white; border-bottom:1px solid var(--edge) }
+.map-heading { margin-right:auto }
+.map-heading h2 { font-size:23px; letter-spacing:-.04em }
+#map-count { font-size:13px; margin-top:3px }
+.map-toolbar .search { width:clamp(240px,22vw,350px); height:37px }
+.map-toolbar .segment button { font-size:13px; min-height:31px; padding:0 15px }
+#map-filters [data-filter=failed][aria-pressed=true] { color:var(--hot) }
+#map-reset { height:36px; width:36px; border:1px solid var(--edge); color:var(--soft) }
+.map-canvas { position:relative; min-height:0; overflow:hidden; background:#f6f9fe; grid-column:1 }
+#session-map:has(#map-dock[hidden]) .map-canvas { grid-column:1/-1 }
+#map-viewport { position:absolute; inset:0; overflow:auto; overscroll-behavior:contain; cursor:grab; outline-offset:-3px }
+#map-viewport:active { cursor:grabbing }
+#map-scene { position:relative; isolation:isolate; user-select:none;
+  background:radial-gradient(circle,#c1cfe58c .85px,transparent 1px) 50% 50% / 19px 19px, #fcfdff }
+.map-band { position:absolute; top:20px; bottom:67px; transform:translateX(-50%); padding-top:18px;
+  border-radius:16px; pointer-events:none; background:#eef4fbe0 }
+.map-band.file { background:#e6f3ffdb }
+.map-band.program { background:#fff6d8ad }
+.map-band.peer { background:#f0ebffbd }
+.map-col { display:flex; align-items:center; justify-content:center; text-transform:uppercase;
+  font-size:11.5px; font-weight:660; letter-spacing:.095em; gap:8px; color:#263953 }
+.map-col b { font-size:11.5px; padding:1px 6px; border-radius:5px; background:#1524450d; letter-spacing:0 }
+.map-band.unknown { background:#edf2f9ed; padding-top:11px }
+.map-band+.map-band .map-col { white-space:nowrap }
+.map-lines { width:100%; height:100%; position:absolute; inset:0; z-index:0; pointer-events:none; stroke:none; fill:none }
+#session-map .file { --tone:#2465ed; --tint:#edf4ff }
+#session-map .peer { --tone:#6b45db; --tint:#f0ecff }
+#session-map .unknown { --tone:#5a6f91; --tint:#edf2f8 }
+#session-map .broken { --tone:#bd4608; --tint:#fff0dc }
+#session-map .program,#session-map .edge { --tone:#1648ce; --tint:#eaf1ff }
+#session-map .ribbon { cursor:pointer; outline:none; stroke:var(--tone); color:var(--tone); stroke-linecap:round;
+  opacity:.66; transition:opacity .15s ease }
+#session-map .ribbon.linked { opacity:1 }
+.ribbon .filaments { stroke-width:1; opacity:.72; pointer-events:stroke }
+.ribbon .trunk { stroke-width:1.4; opacity:.82 }
+.ribbon .hit { stroke:transparent; stroke-width:20; pointer-events:stroke }
+.ribbon circle { fill:white; stroke-width:2 }
+#map-scene:has(.map-node:hover,.ribbon:hover) .ribbon:not(.linked) { opacity:.19 }
+.map-node.bundle>svg { color:#6c83a5; margin-left:auto; width:15px }
+#map-scene .orb.long .node-label strong { font-size:14px; white-space:normal; overflow-wrap:anywhere; max-height:2.5em }
+#map-scene .map-node.bundle.program>svg { display:none }
+.ribbon.unknown .filaments { display:none }
+.ribbon.unknown .trunk { stroke-dasharray:4 4; stroke-width:2 }
+.ribbon:focus-visible .trunk,.ribbon:hover .trunk,.ribbon[aria-pressed=true] .trunk { stroke-width:3; stroke-dasharray:6 6; animation:flow 1.4s linear infinite }
+.ribbon:focus-visible circle { stroke-width:6 }
+@keyframes flow { to { stroke-dashoffset:-24 } }
+#map-scene .map-node { display:flex; position:absolute; transform:translate(-50%,-50%); z-index:1; margin:0; cursor:pointer;
+  justify-content:flex-start; text-align:left; height:72px; line-height:1.35; color:var(--ink);
+  background:white; border-radius:13px; border:1px solid #d5dfef; box-shadow:0 3px 8px #18376a0b,0 1px 2px #18376a0a;
+  gap:11px; padding:10px 13px; transition:box-shadow .16s ease,border-color .16s ease }
+#map-scene .map-node.bundle { box-shadow:0 3px 0 -1px #e8eefb,0 4px 0 -1px #cfdaee,0 7px 10px #18376a09 }
+#map-scene .map-node:hover,#map-scene .map-node.linked { border-color:var(--tone); box-shadow:0 4px 18px #20468212 }
+#map-scene .map-node[aria-pressed=true] { border-color:var(--tone);
+  box-shadow:0 0 0 1px var(--tone),0 0 0 5px var(--tint),0 6px 21px #1f398616 }
+.node-glyph { flex:none; display:grid; place-items:center; width:36px; height:36px; background:var(--tint); color:var(--tone); border-radius:10px }
+.node-glyph svg { width:20px; height:20px }
+.node-label,.node-label>span { display:block }
+.node-label strong { display:block; font-size:15px; letter-spacing:-.02em; font-weight:650 }
+.node-label>span { font-size:12px; color:#536582; margin-top:4px; font-weight:490 }
+.node-label .failed { white-space:nowrap; font-weight:580 }
+#map-scene .peer strong { font:600 13px var(--mono); letter-spacing:-.03em }
+#map-scene .map-node.program { border-radius:35px; padding:7px; height:62px; gap:9px }
+.program .node-glyph { width:43px; height:43px; border-radius:50%; background:#e8efff; color:var(--tone) }
+#map-scene .program.linked:not(.orb) .node-glyph,#map-scene .program:not(.orb):hover .node-glyph { color:white; background:var(--blue) }
+.program .node-label { flex:1 }
+.program .node-label>span { margin-top:0; white-space:nowrap }
+.node-total { margin-right:9px; color:#2b466e; font-weight:600; font-size:13px }
+.node-total span { display:none }
+#map-scene .map-node.orb { background:none; border:none; height:var(--diameter); border-radius:50%; box-shadow:none;
+  flex-direction:column; justify-content:center; text-align:center; color:white; padding:0; gap:2px }
+.orb::before,.orb::after { content:""; position:absolute; height:var(--diameter); width:var(--diameter);
+  border-radius:50%; top:50%; left:50%; transform:translate(-50%,-50%); z-index:-1 }
+.orb::before { background:radial-gradient(ellipse at 38% 8%, #377afa,#144fe6 47%,#1035b6 90%);
+  box-shadow:inset 0 1px 4px #ffffff57,0 0 0 5px #f7fbff,0 0 0 6px #9cbafb,0 10px 28px #174fe438 }
+.orb::after { border:1px dashed #92aff5; padding:14px }
+#map-scene .orb:hover::after,#map-scene .orb[aria-pressed=true]::after { border:2px solid #2359ec }
+#map-scene .orb .node-glyph { background:none; color:white; height:28px; width:auto }
+.orb .node-glyph svg { width:29px; height:29px; stroke-width:2 }
+.orb .node-label { flex:none; width:78% }
+.orb .node-label strong { font-size:19px; line-height:1.25 }
+.orb .node-label>span { color:#e7edff; font-size:12px; margin-top:2px }
+.orb .node-total { position:absolute; top:calc(100% + 24px); margin:0; white-space:nowrap; font-size:14px; color:#183e8a }
+.orb .node-total span { display:inline }
+.map-footer { position:absolute; bottom:17px; left:22px; right:22px; display:flex; justify-content:space-between; align-items:center;
+  gap:14px; pointer-events:none }
+#map-hint { display:flex; gap:6px; align-items:center; color:#516584; font-size:12px; background:#f6f9fef0; padding:4px 6px; border-radius:6px }
+.magnify { display:flex; background:white; border-radius:9px; box-shadow:0 3px 10px #122e5d0c; border:1px solid var(--edge); padding:3px;
+  pointer-events:auto; margin-left:auto }
+.magnify button { color:#455674; font-size:12px; padding:0 8px; min-width:31px }
+#map-fit { min-width:54px }
+.no-map { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); display:grid; justify-items:center; gap:16px }
+.no-map svg { width:30px; height:30px; color:var(--muted) }
+.no-map button { color:var(--blue); padding:4px 10px }
+#map-dock { min-height:0; display:flex; flex-direction:column; background:white; border-left:1px solid var(--edge);
+  overflow:auto; z-index:3; --inset:22px }
+.map-summary,.map-list-head,.map-open { flex:none; padding-inline:var(--inset) }
+.map-summary { padding-top:21px; padding-bottom:18px; color:white; background:linear-gradient(125deg,#142645,#0c1730); overflow-wrap:anywhere }
+.map-summary .selection-label,.map-summary #close-map-dock { color:#a0c9ff }
+.map-summary #close-map-dock:hover { background:#294367 }
+.map-summary .selection-label.peer { color:#ccbaff }
+.map-summary dt { color:#bcd0ed }
+.map-density { margin-top:17px }
+.map-density svg { width:100%; height:33px; display:block; stroke:none; background:#0b173074 }
+.map-density span { color:#b9c9e6; font-size:11px; margin-top:2px }
+.selection-label { font-weight:580; color:var(--tone); font-size:13px; margin-bottom:13px }
+.selection-label svg { width:19px; height:19px }
+.map-summary h3 { font-size:23px; font-weight:650; letter-spacing:-.034em }
+.map-summary>code { display:block; color:#c8d7f0; margin-top:6px; font-size:12px }
+.map-summary dl { padding:14px 0 0; margin:7px 0 0; grid-template-columns:repeat(3,1fr) }
+.map-summary dl div+div { border-left:1px solid #3c5378; padding-left:13px }
+.map-summary dd { font:620 18px/1.35 Instrument,system-ui,sans-serif; margin-top:2px }
+.map-summary p { margin-top:13px; font-size:13px; color:#c0d2f0 }
+#map-pid { color-scheme:dark; width:100%; padding:6px 9px; margin-top:10px; border:1px solid #476188; border-radius:7px; font-size:13px }
+.map-list-head { padding-block:17px 9px }
+.map-list-head h3 { font-size:16px }
+.map-list-head .count { margin-left:3px; vertical-align:1px }
+#close-map-dock { display:none }
+.map-list { flex:1; min-height:140px; overflow:auto; padding-inline:calc(var(--inset) - 6px); outline-offset:-3px }
+.map-list:focus-visible { outline:2px solid var(--blue) }
+.map-event,.map-entry { border-bottom:1px solid var(--line) }
+.map-event>button,.map-entry { width:100%; justify-content:start; text-align:left; padding:12px 6px; gap:7px }
+.map-event>button:hover,.map-entry:hover,.map-event>button[aria-expanded=true] { background:#f0f5ff }
+.map-event time { width:62px; flex:none }
+.map-event .inline { margin-left:auto; font-size:12px; gap:5px }
+.map-event>button svg,.map-entry>svg:last-child { width:15px; height:15px }
+.map-event>button>svg,.map-entry>svg:last-child { color:#5f7493 }
+.map-event button[aria-expanded=true]>svg { transform:rotate(90deg) }
+.map-entry>span,.event-label { display:grid; gap:2px; flex:1 }
+.map-entry>span span,.event-label span { font-size:12px; color:var(--muted); font-weight:470 }
+.map-entry>svg:first-child { color:var(--blue) }
+.event-label b { font-weight:620; font-size:14px }
+.map-evidence { padding:11px 9px 10px; display:grid; gap:4px; overflow-wrap:anywhere }
+.map-evidence p { font-size:12px }
+.map-open { padding-block:15px; border-top:1px solid var(--line) }
+.map-open button { width:100%; color:white; background:var(--blue); font-size:14px; height:41px; border-radius:8px }
+.map-open button:hover { background:#103cc7 }
+@media (max-width:1390px) {
+  header .tools button:not(#health):not(#map-toggle) span { display:none }
+  #map-dock { --inset:16px }
+  .map-node .node-glyph { width:31px; height:31px }
+  #map-scene .map-node { padding:8px 10px; gap:8px }
+  #map-scene .map-node.program { gap:6px }
+  .node-label strong { font-size:14px }
+  .node-label>span { font-size:11.5px }
+  .node-total { margin-right:4px }
+}
+@media (max-width:1260px) {
+  header .tools button#map-toggle span { display:inline }
+  #map-scene .peer strong { font-size:12px }
+  #map-scene .map-node.peer { display:flex; padding:8px 9px }
+  #map-scene .map-node.peer .node-glyph { display:none }
+}
+@media (max-width:1100px) {
+  #map-scene .map-node:not(.program) .node-glyph { display:none }
+  .map-node.program:not(.orb) .node-total { display:none }
+}
+@media (max-width:980px) {
+  #session-map { grid-template-columns:1fr }
+  #map-dock { position:absolute; bottom:0; inset-inline:0; max-height:72%; box-shadow:0 -16px 60px #102f632b;
+    border-radius:16px 16px 0 0; border-top:1px solid var(--edge); border-left:none }
+  #close-map-dock { display:flex }
+  .map-density { display:none }
+  .selection-label { margin-bottom:0 }
+  .map-summary { padding-block:10px }
+  .map-summary h3 { font-size:20px; margin-top:4px }
+  .map-summary dl { padding-top:3px }
+  .map-open { padding-block:9px }
+  .map-toolbar { gap:8px; padding:12px 16px }
+  .map-toolbar .segment button { padding:0 10px }
+  #map-count { font-size:11px }
+  .map-toolbar .search { width:29% }
+}
+@media (max-width:865px) {
+  header .tools button#map-toggle span { display:none }
+}
+@media (max-width:680px) {
+  header .tools #map-toggle { margin-right:37px }
+  header .tools #map-toggle:has(~ #library:not([hidden])) { margin-right:74px }
+  .map-toolbar { display:grid; grid-template-columns:1fr auto auto; padding:10px 12px; gap:8px }
+  .map-heading { grid-column:1/3; display:flex; align-items:center; gap:10px }
+  .map-heading h2 { font-size:18px }
+  #map-count { margin-top:0 }
+  #map-reset { grid-column:3; width:29px; height:28px; min-height:27px }
+  .map-toolbar .search { grid-column:1/-1; grid-row:2; width:auto; height:34px }
+  .map-toolbar .segment { grid-row:3; grid-column:1/-1; padding:2px }
+  .map-toolbar .segment button { flex:1; min-height:27px; font-size:12px }
+  .map-col { font-size:10px; gap:4px; letter-spacing:.06em }
+  .map-col b { font-size:10px }
+  .map-band { top:5px; bottom:4px; padding-top:9px; border-radius:11px }
+  #map-scene .map-node { height:56px; padding:6px 9px; border-radius:10px }
+  #map-scene .map-node.program { height:52px; border-radius:12px; padding:5px; gap:6px }
+  #map-scene .map-node.program .node-glyph { height:26px; width:26px }
+  #map-scene .map-node.program svg { height:16px; width:16px }
+  #map-scene .map-node.orb { height:var(--diameter); gap:0 }
+  #map-scene .map-node.orb .node-glyph { width:22px; height:19px }
+  .orb .node-label strong { font-size:14px }
+  .orb .node-total { font-size:12px }
+  .orb::after { padding:10px }
+  .node-label>span,.orb .node-label>span { font-size:11px }
+  .node-label strong { font-size:13px }
+  #map-scene .peer strong { font-size:12px }
+  #map-viewport { bottom:43px }
+  .map-footer { left:7px; right:8px; bottom:5px; gap:3px }
+  #map-scene .map-node.bundle>svg { display:none }
+  #map-scene .orb.long .node-label strong { font-size:12px }
+  #map-hint { font-size:10px; padding:3px; line-height:1.35; max-width:225px }
+  .magnify button { min-height:26px; padding:0 4px }
+  #map-fit { min-width:40px }
+  #map-dock { max-height:82% }
+  .map-list-head { padding-block:9px 5px }
+}
+@media (max-width:360px) {
+  #map-scene .map-node.program:not(.orb) .node-glyph { display:none }
+  #map-count { max-width:126px }
+}
+@media (prefers-reduced-motion:reduce) {
+  .ribbon .trunk { animation:none!important }
+}
 /* Instrument Sans, embedded for offline use.
 Copyright 2022 The Instrument Sans Project Authors (https://github.com/Instrument/instrument-sans)
 
@@ -1958,6 +2267,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   </div>
   <div class="tools">
     <button id="health" hidden></button>
+    <button id="map-toggle" title="Session map" aria-label="Session map" aria-controls="session-map" aria-expanded="false">${icon("map")}<span>Session map</span></button>
     <button id="compare" aria-label="Compare captures" title="Compare captures">${icon("compare")}<span>Compare</span></button>
     <button id="library" aria-label="Replay library" title="Replay library" hidden>${icon("library")}<span>Library</span></button>
     <input id="second" type="file" accept=".jsonl,.log,.json,.txt" hidden>
@@ -1965,6 +2275,33 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 </header>
 <div id="notice" role="alert" hidden></div>
 <details id="diagnostics" hidden><summary>Live diagnostics</summary><pre></pre></details>
+<section id="session-map" aria-labelledby="map-title" hidden>
+  <div class="map-toolbar">
+    <div class="map-heading"><h2 id="map-title">Session map</h2><p id="map-count"></p></div>
+    <div class="segment" id="map-filters" role="group" aria-label="Map activity">
+      <button data-filter="all" aria-pressed="true">All activity</button>
+      <button data-filter="writes" aria-pressed="false">Writes</button>
+      <button data-filter="failed" aria-pressed="false">Failures</button>
+    </div>
+    <label class="search">${icon("search")}<input type="search" id="map-query" aria-label="Search session map" placeholder="Process, PID, path or address…"></label>
+    <button id="map-reset" title="Reset map and filters" aria-label="Reset map and filters">${icon("restart")}</button>
+  </div>
+  <div class="map-canvas">
+    <div id="map-viewport" tabindex="0" role="region" aria-label="Session map. Select a process, file, group or connection to inspect its events. Use arrow keys to pan when zoomed.">
+      <div id="map-scene"></div>
+    </div>
+    <div class="map-footer">
+      <span id="map-hint">${icon("info")}<span>Select a node or link to see calls. Write targets are inferred by PID and fd.</span></span>
+      <div class="magnify">
+        <button id="map-minus" aria-label="Zoom out" title="Zoom out">${icon("minus")}</button>
+        <button id="map-fit" aria-label="100% · Fit map to view" title="Fit map to view">100%</button>
+        <button id="map-plus" aria-label="Zoom in" title="Zoom in">${icon("plus")}</button>
+      </div>
+    </div>
+  </div>
+  <aside id="map-dock" tabindex="-1" aria-label="Map selection" hidden></aside>
+  <div id="map-status" role="status" class="sr"></div>
+</section>
 <main id="workspace" data-view="answers">
   <section id="answers" aria-label="Capture overview"></section>
   <section class="timeline" aria-labelledby="time-title">
@@ -2074,6 +2411,495 @@ function traceReader(report) {
   let outcome = "", page = 0, filtered = [], lanes = [], following = false;
   let modalOffset = 0;
   let jsonOpen = false, comparing = false, scrubbing = false, drag = null;
+
+  // Map filters operate on the full loaded capture and leave the timeline's
+  // filters untouched until the reader asks to open a set of events there.
+  const scene = $("map-scene"), viewport = $("map-viewport"), dock = $("map-dock");
+  const newMapState = () => ({ filter:"all", query:"", pin:null, key:null, zoom:1,
+    pid:"", page:0, tab:"items", open:null, sheet:false });
+  let firstCapture = true, mapShown = false, mapState = newMapState(), graph, picked;
+  let mapDrag, ignoreClick = false;
+  const isSmallMap = () => window.innerWidth <= 980;
+  const nodeName = node => node.title || "Unknown address";
+  const displayName = node => node.type === "file" && !node.items ?
+    node.title.split("/").filter(Boolean).at(-1) || node.title : nodeName(node);
+  const eventCount = rows => plural(rows.length, "event");
+  const commandPids = rows => [...new Set(rows.map(r => r.raw.pid).filter(Number.isSafeInteger))];
+  const eventBytes = rows => rows.some(r => r.kind === "write" && r.bytes !== null) ?
+    rows.reduce((total, r) => total + (r.bytes || 0), 0) + " B" : "—";
+
+  function mapSymbol(n) {
+    if (n.items) return n.title === ".git" ? "git" : n.type === "file" ? "folder" : "layers";
+    if (n.type === "program") return ({ __proto__:null, git:"git", cat:"file", rm:"remove", mkdir:"folder" })[n.title] || "terminal";
+    return { file:"file", peer:"socket", unknown:"layers", edge:"path" }[n.type];
+  }
+
+  function nodeStats(n) {
+    if (n.type === "program") {
+      const pids = commandPids(n.rows);
+      return n.items ? plural(n.items.length, "command") : pids.length === 1 ? "PID " + pids[0] :
+        pids.length ? plural(pids.length, "PID") : "PID unknown";
+    }
+    const parts = [];
+    if (n.items) parts.push(plural(n.items.length, n.type === "file" ? "path" : "address", n.type === "file" ? "s" : "es"));
+    else if (n.type !== "unknown" && n.rows.length > n.writes) {
+      parts.push(plural(n.rows.length - n.writes, n.type === "peer" ? "connect" : "open"));
+    }
+    if (n.type === "unknown") parts.push(plural(n.writes, "write"));
+    if (n.failed) parts.push(`<span class="failed">${n.failed} failed</span>`);
+    else if (n.writes) {
+      const equal = n.writes === 2 && n.bytes > 0 && n.rows.filter(r => r.bytes === n.bytes / 2).length === 2;
+      parts.push(equal ? "2 × " + n.bytes / 2 + " B" : eventBytes(n.rows));
+    } else if (n.items) parts.push(eventCount(n.rows));
+    return parts.join(" · ");
+  }
+
+  // The graph uses real HTML buttons over SVG paths. Positions come from
+  // three bounded columns, so even large sessions have readable labels.
+  function mapLayout() {
+    const { programs, files, peers, unmatched, edges, counts } = graph;
+    const right = unmatched ? [...peers, unmatched] : [...peers];
+    const compact = viewport.clientWidth < 680;
+    const pair = compact || !files.length || !right.length;
+    const width = Math.round(viewport.clientWidth * mapState.zoom);
+    const tallest = Math.max(pair ? files.length + right.length : Math.max(files.length, right.length), programs.length);
+    const height = Math.round(Math.max(viewport.clientHeight, tallest * (compact ? 62 : 83) + (compact ? 88 : 108)) * mapState.zoom);
+    const unit = Math.min(1.16, mapState.zoom);
+    const pad = (compact ? 12 : Math.min(width * .045, 54)) * unit;
+    const side = Math.min((compact ? 185 : 254) * unit, width * (compact ? .455 : pair ? .348 : .232));
+    const single = programs.length === 1;
+    const center = Math.min((single ? 148 : 174) * unit, width * (compact ? .305 : pair ? .29 : .184));
+    const processX = !files.length && !right.length ? width/2 :
+      pair ? (compact ? pad + center/2 : width * .24) : width/2;
+    const targetX = pair && !compact ? width * .755 : width - pad - side/2;
+    const top = compact ? 41 : 78, bottom = compact ? 28 : 77;
+    const space = height - top - bottom;
+    const columns = [];
+    function column(items, x, w, heading, count, step) {
+      if (!items.length) return;
+      const gap = Math.min(space/items.length, step * mapState.zoom);
+      items.forEach((n, i) => {
+        n.x = x;
+        n.y = top + space/2 + (i-(items.length-1)/2) * gap;
+        n.w = w;
+        n.round = single && n.type === "program";
+        n.radius = n.round ? Math.min(w * .44, 66 * unit) : w/2;
+        if (n.round) n.y -= 16;
+      });
+      const band = w + (compact ? 14 : Math.min(42, width*.047));
+      const split = !pair && items === right && peers.length && unmatched && gap >= 120;
+      const cut = split ? unmatched.y - gap/2 - 12 : 0;
+      const position = `left:${x}px;width:${band}px;`;
+      columns.push(`<div class="map-band ${items[0].type}" style="${position}${split ? "bottom:" + (height-cut) + "px" : ""}">
+        <div class="map-col">${heading}${count ? `<b>${count}</b>` : ""}</div>
+      </div>`);
+      if (split) columns.push(`<div class="map-band unknown" style="${position}top:${cut+10}px">
+        <div class="map-col">Other I/O</div></div>`);
+    }
+    function weight(n) {
+      const links = edges.filter(e => e.target === n);
+      return links.reduce((sum,e) => sum + programs.indexOf(e.program), 0) / links.length;
+    }
+    const sorted = files.slice().sort((a,b) => weight(a) - weight(b) || Number(!!a.items) - Number(!!b.items));
+    column(programs, processX, center, "Processes", counts.programs, compact ? 87 : 124);
+    if (pair) {
+      const heading = [files.length && "Files", peers.length && "Network"].filter(Boolean).join(" & ") || "Other I/O";
+      column([...peers, ...sorted, ...(unmatched ? [unmatched] : [])], targetX, side,
+        heading, right.length ? 0 : counts.files, compact ? 84 : 145);
+    } else {
+      column(sorted, pad + side/2, side, "Files", counts.files, 136);
+      column(right, targetX, side, peers.length ? "Network" : "Other I/O", counts.peers, 184);
+    }
+    return { width, height, headings:columns.join(""), compact };
+  }
+
+  function nodeMarkup(n, index) {
+    const caption = nodeStats(n);
+    const title = nodeName(n);
+    const side = n.type === "program" ? "" : n.x > graph.programs[0].x ? "east" : "west";
+    const classes = ["map-node", n.type, side, n.round ? "orb" : "", n.items ? "bundle" : "", n.title.length > 10 ? "long" : "",
+      n.failed === n.rows.length ? "broken" : ""].join(" ");
+    const count = n.type === "program" ? `<span class="node-total">${n.rows.length}<span> events</span></span>` : "";
+    const duplicate = n.type === "file" && graph.files.some(f => f !== n && displayName(f) === displayName(n));
+    const name = esc(duplicate && n.title.includes("/") ? pathEnd(n.title) : displayName(n));
+    const label = esc(title + " · " + eventCount(n.rows));
+    return `<button type="button" class="${classes}" data-node="${index}" title="${label}" aria-pressed="${n === picked}"
+      style="left:${n.x}px;top:${n.y}px;width:${n.w}px;--diameter:${n.radius*2}px">
+      <span class="node-glyph">${icon(mapSymbol(n))}</span>
+      <span class="node-label"><strong class="cut">${name}</strong><span>${caption}</span></span>${count}
+      ${n.items ? icon("right") : ""}
+      ${title !== displayName(n) ? `<span class="sr">${esc(title)}</span>` : ""}
+      ${n.type === "program" ? "" : `<span class="sr">${eventCount(n.rows)}</span>`}
+    </button>`;
+  }
+
+  function ribbon(edge, index, compact) {
+    const { program:p, target:t, rows } = edge;
+    const dir = p.x < t.x ? 1 : -1;
+    const start = p.x + dir*p.radius, end = t.x - dir*t.radius, span = end - start;
+    const tone = rows.every(r => r.status === "failed") ? "broken" : t.type;
+    const strands = Math.min(compact ? 8 : 19, 3 + Math.floor(Math.log2(1 + rows.length) * 2.45));
+    const spread = Math.min(Math.abs(span) * .36, (compact ? 2 : 6) + strands * (compact ? 1.65 : 3.2));
+    const path = shift => `M${start},${p.y} C${start + .47*span},${p.y+shift} ${end - .47*span},${t.y-shift*.18} ${end},${t.y}`;
+    const strandsD = Array.from({length:strands}, (_, i) => path(spread * (2*i/(strands-1) - 1))).join(" ");
+    const label = esc(nodeName(p) + " · " + nodeName(t) + " · " + eventCount(rows));
+    return `<g data-edge="${index}" class="ribbon ${tone}" role="button" tabindex="0" aria-label="${label}" aria-pressed="${edge === picked}">
+      <title>${label}</title>
+      <path d="${strandsD}" class="filaments"/>
+      <path d="${path(0)}" class="trunk"/>
+      <path d="${path(0)}" class="hit"/>
+      <circle cx="${start}" cy="${p.y}" r="4"/><circle cx="${end}" cy="${t.y}" r="4"/>
+    </g>`;
+  }
+
+  function paintMap() {
+    if (!mapShown || !graph || !viewport.clientWidth) return;
+    const { width, height, headings, compact } = mapLayout();
+    scene.style.width = width + "px";
+    scene.style.height = height + "px";
+    const old = document.activeElement?.dataset;
+    const html = graph.nodes.length ? headings + graph.nodes.map(nodeMarkup).join("") +
+      `<svg class="map-lines" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      ${graph.edges.map((edge,i) => ribbon(edge,i,compact)).join("")}</svg>` :
+      `<div class="no-map">${icon("search")}<h3>${trace.rows.length ? "No matching events" : "No recorded calls yet"}</h3>
+      ${trace.rows.length ? '<button data-map-reset>Clear filters</button>' : ""}</div>`;
+    if (scene.innerHTML !== html) {
+      scene.innerHTML = html;
+      if (old?.node != null) scene.querySelector(`[data-node="${old.node}"]`)?.focus({preventScroll:true});
+      if (old?.edge != null) scene.querySelector(`[data-edge="${old.edge}"]`)?.focus({preventScroll:true});
+    }
+    $("map-fit").textContent = Math.round(mapState.zoom * 100) + "%";
+    $("map-fit").setAttribute("aria-label", $("map-fit").textContent + " · Fit map to view");
+    $("map-minus").disabled = mapState.zoom === 1;
+    $("map-plus").disabled = mapState.zoom >= 2.5;
+    emphasize(picked);
+  }
+
+  function emphasize(item) {
+    const related = new Set([item]);
+    for (const [i,el] of [...scene.querySelectorAll("[data-edge]")].entries()) {
+      const edge = graph.edges[i];
+      const active = item === edge || item === edge.program || item === edge.target;
+      el.classList.toggle("linked", active);
+      el.setAttribute("aria-pressed", String(edge === picked));
+      if (active) {
+        related.add(edge.program);
+        related.add(edge.target);
+      }
+    }
+    for (const [i,el] of [...scene.querySelectorAll("[data-node]")].entries()) {
+      const n = graph.nodes[i];
+      el.classList.toggle("linked", related.has(n));
+      el.setAttribute("aria-pressed", String(n === picked));
+    }
+  }
+
+  function mapRows() {
+    if (!picked) return [];
+    return mapState.pid ? picked.rows.filter(r => String(r.raw.pid) === mapState.pid) : picked.rows;
+  }
+
+  function mapEvent(r) {
+    const status = r.status;
+    const glyph = status === "succeeded" ? "ok" : status === "failed" ? "failed" : "clock";
+    const context = r.comm + (r.raw.pid == null ? "" : " · " + r.raw.pid);
+    const target = dest(r);
+    const result = status === "failed" ? r.label.split(" (")[0] : status === "pending" ? "Pending" :
+      status === "unknown" ? "Unknown" : r.kind === "open_at" ? "fd " + r.raw.return_value : r.label;
+    const additional = picked.type === "program" || picked.items || picked.target?.items || picked.type === "unknown" ?
+      pathEnd(target) : context + (r.raw.fd != null ? " · fd " + r.raw.fd : "");
+    const open = mapState.open === windowStart + r.index;
+    return `<div class="map-event"><button data-record="${r.id}" aria-expanded="${open}">
+      ${timeLabel(r)}<span class="event-label"><b>${esc(nameOf(r.kind))}</b><span class="cut">${esc(additional)}</span></span>
+      <span class="inline ${status}">${icon(glyph)}${esc(result)}</span>${icon("right")}</button>
+      ${open ? `<div class="map-evidence">
+        <code>${esc(target)}</code><p>${esc(context)} · ${esc(r.label)}</p>
+        <p>${stamp(captureTime(r.raw))}</p>
+        ${r.origin ? `<p>Matched to ${esc(nameOf(r.origin.kind))} at ${ms(r.origin.time)} on fd ${esc(r.raw.fd)}.</p>` : ""}
+        <button data-jump="${r.id}" class="text">Inspect event ${icon("jump")}</button>
+      </div>` : ""}</div>`;
+  }
+
+  function activityStrip(rows) {
+    // Equal-width bins use the same time bounds as the activity timeline.
+    const bins = Array.from({length:82}, () => ({count:0}));
+    let max = 0;
+    for (const r of rows) {
+      if (r.time == null) continue;
+      const i = Math.min(bins.length-1, Math.floor(r.time * bins.length / (activityEnd || 1)));
+      max = Math.max(max, ++bins[i].count);
+      if (r.status === "failed") bins[i].failed = true;
+    }
+    if (!max || !activityEnd) return "";
+    const bars = bins.map((bin,i) => {
+      if (!bin.count) return "";
+      const h = Math.round(6 + Math.sqrt(bin.count/max)*23);
+      return `<rect x="${i*4}" y="${30-h}" width="3" height="${h}" rx="1" fill="${bin.failed ? "#ffac74" : "#7abfff"}"/>`;
+    });
+    return `<div class="map-density"><svg viewBox="0 0 328 32" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0 30H328M0 16H328M0 2H328" stroke="#516386" stroke-dasharray="2 3" stroke-width=".75"/>
+      ${bars.join("")}</svg>
+      <span class="row"><span>0 ms</span>Event density<span>${activityEnd} ms</span></span></div>`;
+  }
+
+  function mapDock() {
+    dock.hidden = !picked || isSmallMap() && !mapState.sheet;
+    if (dock.hidden) return;
+    const { type, items } = picked;
+    const rows = mapRows();
+    const counts = summarize(rows);
+    const pids = commandPids(picked.rows);
+    const hasPids = type === "program" && !items && pids.length > 1;
+    const first = rows.reduce((a,r) => r.time != null && (!a || r.time < a.time) ? r : a, null);
+    const last = rows.reduce((a,r) => r.time != null && (!a || r.time > a.time) ? r : a, null);
+    const nWrites = counts.counts.get("write") || 0;
+    const nConnects = counts.counts.get("connect") || 0;
+    const nOpens = counts.counts.get("open_at") || 0;
+    const failures = rows.filter(r => r.status === "failed").length;
+    const pending = rows.filter(r => r.status === "pending").length;
+    const destType = type === "edge" ? picked.target.type : type;
+    const stat = (name, value) => `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`;
+    const category = { program:"Process", peer:"Network address", file:"File", unknown:"Descriptor activity", edge:"Selected link" }[type];
+    const label = items ? { program:"Commands", file:"Files", peer:"Addresses" }[type] : category;
+    const title = displayName(picked);
+    const byItem = items && mapState.tab === "items";
+    const list = byItem ? items : rows;
+    const limit = 80;
+    const pageStart = Math.min(mapState.page, Math.floor(Math.max(0, list.length-1) / limit))*limit;
+    const tab = (view, caption, size) => `<button data-section="${view}" aria-pressed="${mapState.tab === view}">${caption} ${size}</button>`;
+    const entry = (n, index) => `<button class="map-entry" data-member="${pageStart + index}">${icon(mapSymbol(n))}
+      <span><code>${esc(nodeName(n))}</code><span>${nodeStats(n)}</span></span>${icon("right")}</button>`;
+    const note = destType === "unknown" ? "No recorded file or address could be matched to these writes." :
+      destType === "peer" && pending ? plural(pending, "pending connect") + ". Final connection status unknown." :
+      destType === "file" && nWrites ? "Write targets inferred from the last successful open on the same PID and descriptor." :
+      type === "program" ? plural(commandPids(rows).length, "recorded PID") + " · " + plural(counts.counts.get("execve") || 0, "execve call") :
+      failures ? plural(failures, "failed call") : "";
+    const html = `<div class="map-summary">
+      <div class="row"><div class="inline selection-label ${destType}">${icon(mapSymbol(picked))}${label}</div>
+        <button id="close-map-dock" aria-label="Close selection" class="icon">${icon("close")}</button></div>
+      <h3>${esc(title)}</h3>
+      ${title !== picked.title && picked.title ? `<code>${esc(picked.title)}</code>` : ""}
+      ${hasPids ? `<select id="map-pid" aria-label="Inspect process ID">${option("","All process IDs")}${pids.map(pid => option(pid,"PID "+pid)).join("")}</select>` : ""}
+      <dl>
+        ${destType === "peer" ? stat("Connects", nConnects) : destType === "program" ? stat("Files", counts.files.length) :
+          destType === "file" ? stat("Opens", nOpens) : stat("Processes", counts.programs.length)}
+        ${stat("Writes", nWrites)}
+        ${destType === "program" ? stat("Connects", nConnects) : stat("Written", eventBytes(rows))}
+      </dl>
+      ${activityStrip(rows)}
+      ${note ? `<p>${esc(note)}</p>` : ""}
+      </div>
+      <div class="map-list-head row">${items ? `<div class="segment">${tab("items",label,items.length)}${tab("events","Events",rows.length)}</div>` :
+        `<h3>Events <span class="count">${rows.length}</span></h3>`}
+        ${!items && first ? `<small>${first.time === last.time ? ms(first.time) : `+${first.time} – +${last.time} ms`}</small>` : ""}</div>
+      <div class="map-list" tabindex="0" role="region" aria-label="${byItem ? label : "Matching events"}">
+        ${list.slice(pageStart,pageStart+limit).map(byItem ? entry : mapEvent).join("")}
+        ${list.length > limit ? `<div class="row pager"><button data-offset="-1" ${!pageStart ? "disabled" : ""}>Previous</button>
+          ${pageStart+1}–${Math.min(list.length,pageStart+limit)}
+          <button data-offset="1" ${pageStart+limit >= list.length ? "disabled" : ""}>Next</button></div>` : ""}
+      </div>
+      <div class="map-open"><button id="open-map-rows" ${rows.length ? "" : "disabled"}>Open ${eventCount(rows)} in trace ${icon("jump")}</button></div>`;
+    const previousList = dock.querySelector(".map-list");
+    const scroll = previousList?.scrollTop || 0;
+    const old = document.activeElement;
+    const restore = old && dock.contains(old);
+    if (dock.innerHTML !== html) {
+      dock.innerHTML = html;
+      if (hasPids) $("map-pid").value = mapState.pid;
+      if (previousList) dock.querySelector(".map-list").scrollTop = scroll;
+      if (restore) {
+        const attr = ["record","section","offset","jump","member"].find(key => old.dataset[key] != null);
+        const replacement = old.id ? $(old.id) : attr && dock.querySelector(`[data-${attr}="${old.dataset[attr]}"]`);
+        (replacement || dock).focus({preventScroll:true});
+      }
+    }
+  }
+
+  function chooseNode(item, requestFocus = false) {
+    picked = item;
+    Object.assign(mapState,{ key:item.key, pid:"", page:0, open:null, tab:item.items ? "items" : "events", sheet:isSmallMap() });
+    emphasize(item);
+    mapDock();
+    if (!dock.hidden) {
+      dock.querySelector(".map-list").scrollTop = 0;
+      dock.scrollTop = 0;
+      if (requestFocus || isSmallMap()) dock.focus({preventScroll:true});
+    }
+    $("map-status").textContent = nodeName(item) + " · " + eventCount(item.rows);
+  }
+
+  function refreshMap() {
+    graph = buildSessionMap(trace.rows, mapState);
+    const items = [...graph.nodes, ...graph.edges];
+    const previous = items.find(n => n.key === mapState.key);
+    picked = previous || graph.nodes.find(n => n.type !== "program" && n.rows.includes(selected)) ||
+      graph.peers[0] || graph.files[0] || graph.programs[0];
+    if (!previous) Object.assign(mapState,{ key:picked?.key, pid:"", open:null, page:0, tab:picked?.items ? "items" : "events" });
+    if (mapState.pid && !picked?.rows.some(r => String(r.raw.pid) === mapState.pid)) mapState.pid = "";
+    const scope = source.omitted ? "Live window · " + source.omitted + " earlier records omitted" :
+      source.focusComm ? "CLI focus · " + source.focusComm : "Whole session";
+    $("map-count").textContent = scope + " · " + (graph.rows.length === trace.rows.length ? eventCount(graph.rows) :
+      graph.rows.length + " of " + eventCount(trace.rows));
+    for (const button of $("map-filters").querySelectorAll("button")) {
+      button.setAttribute("aria-pressed", String(button.dataset.filter === mapState.filter));
+    }
+    paintMap();
+    mapDock();
+  }
+
+  function showMap(open) {
+    if (!trace) return;
+    mapShown = open;
+    $("workspace").hidden = open;
+    $("session-map").hidden = !open;
+    const title = open ? "Timeline" : "Session map";
+    $("map-toggle").title = title;
+    $("map-toggle").innerHTML = icon(open ? "activity" : "map") + `<span>${title}</span>`;
+    $("map-toggle").setAttribute("aria-expanded", String(open));
+    $("map-toggle").setAttribute("aria-label", title);
+    if (open) refreshMap();
+    else {
+      mapState.sheet = false;
+      draw();
+      switchView($("workspace").dataset.view);
+    }
+  }
+
+  function toggleMap(open) {
+    history.replaceState(null, "", location.pathname + location.search + (open ? "#map" : ""));
+    showMap(open);
+  }
+
+  function openEvents(row) {
+    const rows = mapRows();
+    if (!rows.length) return;
+    const ids = new Set(rows.map(r => windowStart + r.index));
+    reset();
+    const description = [nodeName(picked), mapState.pid && "PID " + mapState.pid,
+      mapState.query && "“" + mapState.query + "”", mapState.filter !== "all" && mapState.filter].filter(Boolean).join(" · ");
+    subset = { label:"Map · " + description, matches:r => ids.has(windowStart + r.index) };
+    selected = row || rows[0];
+    comparing = jsonOpen = false;
+    toggleMap(false);
+    table({reveal:true, focus:true});
+    if (row) selectEvent(row, true);
+    else $("rows").querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+  }
+
+  function mapZoom(value) {
+    const x = (viewport.scrollLeft + viewport.clientWidth/2) / scene.offsetWidth;
+    const y = (viewport.scrollTop + viewport.clientHeight/2) / scene.offsetHeight;
+    mapState.zoom = Math.max(1, Math.min(2.5, value));
+    paintMap();
+    viewport.scrollLeft = x * scene.offsetWidth - viewport.clientWidth/2;
+    viewport.scrollTop = y * scene.offsetHeight - viewport.clientHeight/2;
+  }
+  function filterMap() {
+    Object.assign(mapState,{ key:null, pin:null, sheet:false, zoom:1 });
+    refreshMap();
+    viewport.scrollTop = viewport.scrollLeft = 0;
+    $("map-status").textContent = $("map-count").textContent;
+  }
+  $("map-toggle").onclick = () => toggleMap(!mapShown);
+  $("map-query").oninput = e => { mapState.query = e.target.value; filterMap(); };
+  $("map-filters").onclick = e => {
+    const button = e.target.closest("button");
+    if (button) { mapState.filter = button.dataset.filter; filterMap(); }
+  };
+  $("map-reset").onclick = () => {
+    mapState = newMapState();
+    $("map-query").value = "";
+    filterMap();
+  };
+  $("map-fit").onclick = () => { mapZoom(1); viewport.scrollTop = viewport.scrollLeft = 0; };
+  $("map-minus").onclick = () => mapZoom(mapState.zoom - .25);
+  $("map-plus").onclick = () => mapZoom(mapState.zoom + .25);
+  const targetOf = el => {
+    const n = el.closest("[data-node],[data-edge]");
+    if (n) return graph.nodes[n.dataset.node] || graph.edges[n.dataset.edge];
+  };
+  function closeDock() {
+    mapState.sheet = false;
+    mapDock();
+    const current = scene.querySelector('[aria-pressed="true"]');
+    (current || viewport).focus({preventScroll:true});
+  }
+  dock.onchange = e => {
+    if (e.target.id !== "map-pid") return;
+    Object.assign(mapState, {pid:e.target.value, open:null, page:0});
+    mapDock();
+    dock.querySelector(".map-list").scrollTop = 0;
+  };
+  dock.onclick = e => {
+    const button = e.target.closest("button");
+    if (!button) return;
+    const { record, member, offset, section, jump } = button.dataset;
+    if (button.id === "open-map-rows") return openEvents();
+    if (button.id === "close-map-dock") return closeDock();
+    if (jump != null) return openEvents(trace.rows[jump]);
+    if (member != null) {
+      mapState.key = mapState.pin = picked.items[member].key;
+      mapState.pid = "";
+      refreshMap();
+      chooseNode(picked, true);
+      scene.querySelector('[aria-pressed="true"]')?.scrollIntoView({block:"nearest",inline:"nearest"});
+      return;
+    }
+    if (record != null) {
+      const absolute = trace.rows[record].index + windowStart;
+      mapState.open = mapState.open === absolute ? null : absolute;
+      mapDock();
+      dock.querySelector(`[data-record="${record}"]`)?.parentElement.scrollIntoView({block:"nearest"});
+      return;
+    }
+    if (section) { mapState.tab = section; mapState.page = 0; }
+    if (offset) mapState.page += Number(offset);
+    mapDock();
+    dock.querySelector(".map-list").scrollTop = 0;
+    if (offset) dock.querySelector(".map-list").focus();
+  };
+  scene.onpointerover = scene.onfocusin = e => {
+    const item = targetOf(e.target);
+    if (item && !mapDrag) emphasize(item);
+  };
+  scene.onpointerout = scene.onfocusout = () => emphasize(picked);
+  scene.onclick = e => {
+    if (ignoreClick && e.detail !== 0) return;
+    if (e.target.closest("[data-map-reset]")) return $("map-reset").click();
+    const item = targetOf(e.target);
+    if (item) chooseNode(item, e.detail === 0);
+    else if (isSmallMap()) closeDock();
+  };
+  $("session-map").onkeydown = e => {
+    if (e.key === "Escape" && e.target.tagName !== "INPUT") {
+      if (mapState.sheet && isSmallMap()) closeDock();
+      else { toggleMap(false); $("map-toggle").focus(); }
+    }
+    if (e.target.dataset.edge != null && ["Enter"," "].includes(e.key)) {
+      e.preventDefault();
+      chooseNode(targetOf(e.target), true);
+    }
+  };
+  viewport.onpointerdown = e => {
+    ignoreClick = false;
+    if (e.button || e.pointerType === "touch" || targetOf(e.target)) return;
+    mapDrag = { x:e.clientX, y:e.clientY, left:viewport.scrollLeft, top:viewport.scrollTop };
+  };
+  viewport.onpointermove = e => {
+    if (!mapDrag || !e.buttons) return;
+    const dx = mapDrag.x-e.clientX, dy = mapDrag.y-e.clientY;
+    if (Math.abs(dx) + Math.abs(dy) < 4) return;
+    viewport.setPointerCapture(e.pointerId);
+    ignoreClick = true;
+    viewport.scrollLeft = mapDrag.left + dx;
+    viewport.scrollTop = mapDrag.top + dy;
+  };
+  viewport.onpointerup = viewport.onpointercancel = () => { mapDrag = null; };
+  window.addEventListener("resize", () => {
+    if (mapShown) { mapDock(); paintMap(); }
+  });
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(paintMap).observe(viewport);
+
 
   function setOptions(element, html) {
     const value = element.value;
@@ -2827,6 +3653,12 @@ function traceReader(report) {
     table({ reveal:fresh });
     updatePosition(payload);
     if (fresh && isFailureLink()) inspect("failed");
+    if (fresh) {
+      mapState = newMapState();
+      $("map-query").value = "";
+      if (location.hash === "#map" || !firstCapture && mapShown) showMap(true);
+    } else if (mapShown) refreshMap();
+    firstCapture = false;
     if (restore && !active.isConnected) {
       const restored = rows.find(r => r.index + windowStart === focusedRecord);
       if (restored) $("rows").querySelector(`[data-row="${restored.id}"]`)?.focus({ preventScroll:true });
@@ -2918,6 +3750,7 @@ function traceReader(report) {
   };
   $("skip").onclick = e => {
     e.preventDefault();
+    if (mapShown) toggleMap(false);
     switchView("events");
     $("results").querySelector("button").focus();
   };
@@ -2974,7 +3807,7 @@ function traceReader(report) {
     else if (id === "replace") $("second").click();
     else if (id === "load") {
       $("modal").close();
-      if (location.hash) history.replaceState(null,"",location.pathname);
+      if (location.hash && !mapShown) history.replaceState(null,"",location.pathname);
       send("load_library_entry", { id:source.library[index].id });
     } else if (id === "toggle-compare" || id === "toggle-json") {
       if (id === "toggle-compare") comparing = !comparing;
@@ -2999,7 +3832,11 @@ function traceReader(report) {
     } else inspect(id, Number(index));
   });
   window.addEventListener("resize", draw);
-  window.addEventListener("hashchange", () => { if (trace && isFailureLink()) inspect("failed"); });
+  window.addEventListener("hashchange", () => {
+    if (!trace) return;
+    showMap(location.hash === "#map");
+    if (isFailureLink()) inspect("failed");
+  });
   if (report) {
     render(report, true);
     return;
@@ -3031,5 +3868,5 @@ function traceReader(report) {
 
 module.exports = {
   createState, handleTraceRecord, buildSnapshot, clearTraceState, openOutcome,
-  renderHtml, analyzeCapture, summarize, parseCapture, beginSource
+  renderHtml, analyzeCapture, summarize, parseCapture, beginSource, buildSessionMap
 };

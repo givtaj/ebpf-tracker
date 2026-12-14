@@ -63,6 +63,15 @@ for CLI tools. Its recent lists are separate from the full event browser.
   or use **Select range** to filter events and seek to the start of a range.
   Select a dot to inspect a call. If several calls share a lane and timestamp,
   choose one from the list.
+- **Session map** (or `#map`) shows the full loaded capture or the retained
+  live window. Select a command, file, address or line to see the calls behind
+  it. Select a file group to find a path or narrow a command to one PID.
+  Connections between nodes show recorded activity, with write targets inferred
+  by PID and file descriptor. The capture has no parent PIDs. Unmatched writes
+  stay separate. Use **Writes**, **Failures** or search to narrow the map.
+  Expand a call and choose **Inspect event** to see it in the timeline, or
+  open the whole selection there. **Timeline** returns to the previous filters
+  if you leave the map without opening a selection.
 - **Events** supports text search, outcome and syscall filters. Select a row
   or use the up and down arrows. Hover a time for the original UTC timestamp.
   On narrow screens, switch between **Overview**, **Events** and **Inspector**
@@ -85,7 +94,7 @@ node scripts/render-trace-report.js crates/ebpf-tracker-viewer/demo-library/axum
 ```
 
 Open `report.html` in a browser with JavaScript enabled. The file embeds the
-viewer, font and records, so the timeline, comparison and inspector work
+viewer, font and records, so the timeline, map, comparison and inspector work
 offline without a server. An optional third argument sets the initial process
 focus. The file includes **all parsed records**, even those outside the focus.
 Review it for sensitive data before sharing.

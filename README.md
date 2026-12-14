@@ -31,8 +31,9 @@ terminal to close the viewer. [Inspect the two open records](./crates/ebpf-track
 
 ### Try the redesigned viewer from source
 
-The checkout adds a whole-session timeline, capture health and an event
-inspector. The published alpha.6 binary shown above has the earlier interface.
+The checkout adds a whole-session timeline, interactive session map, capture
+health and an event inspector. The published alpha.6 binary shown above has
+the earlier interface.
 Use Node.js to try the same example from this checkout.
 
 ```sh
@@ -41,7 +42,8 @@ node crates/ebpf-tracker-viewer/assets/live-trace-matrix.js \
 ```
 
 Choose **Inspect failed file opens** and **Compare with control** to see
-both kernel results. To compare two saved captures, replay the first file
+both kernel results. Choose **Session map** and select a file or connection
+to inspect its calls. To compare two saved captures, replay the first file
 and select **Compare** to open the second in your browser.
 [Explore the controls and export a standalone HTML report](./crates/ebpf-tracker-viewer/README.md#read-a-capture).
 
