@@ -12,7 +12,10 @@ function traceModel() {
   const origin = [142, 306];
   const ends = [[499, 173], [499, 430]];
   const iso = ([cx, cy], x, y, z) => [cx + x - y, cy + (x + y) * .485 - z];
+  const sky = ["#005cef", "#138bff", "#64e1ff", "#e7ffff"];
+  let network = true;
   let selected = 1;
+  const palette = id => id === 0 ? blue : network ? sky : amber;
   let seed;
   function random() {
     seed = (1664525 * seed + 1013904223) >>> 0;
@@ -156,9 +159,9 @@ function traceModel() {
     spark(g, [142, 195], blue[2], 4);
   }
 
-  function documentNode(id) {
+  function endpoint(id) {
     const base = ends[id];
-    const colors = id === 0 ? blue : amber;
+    const colors = palette(id);
     const [dark, mid, edge, shine] = colors;
     const [cx, cy] = base;
     const active = selected === id;
@@ -184,6 +187,30 @@ function traceModel() {
     }
     plate(base, 26, 6, 5, colors);
     glow(g, [cx,cy - 6], 58, 19, mid, .95);
+    if (network) {
+      // A test notification is represented by an envelope at each attempt.
+      const point = (x, z, depth = 0) => iso(base, depth, -x, 17 + z);
+      const envelope = d => [[-42,0],[42,0],[42,57],[-42,57]].map(([x,z]) => point(x,z,d));
+      const front = envelope(0), back = envelope(-7);
+      glow(g, [cx,cy - 46], 108, 92, mid, active ? .59 : .34);
+      g.save();
+      g.shadowColor = dark;
+      g.shadowBlur = active ? 12 : 5;
+      line(back, mid, 2, dark + "a8");
+      line([back[3],back[2],front[2],front[3]], edge, 1, mid + "df");
+      line([back[0],back[3],front[3],front[0]], edge, 1.3, dark + "be");
+      line(front, shine, 1.9, gradient(cx - 36, cy - 83, 54, 80, edge + "bd", dark + "bc", mid));
+      line([front[0], point(0,40), front[1]], edge, 1.8);
+      line([front[3],front[2],point(0,20)], shine, 2.2, mid);
+      for (let i = 0; i < 3; i++) {
+        const baseZ = 48 - i * 13;
+        line([point(-80 - i % 2 * 18, baseZ),point(-59, baseZ)], edge, 1.5);
+      }
+      g.restore();
+      spark(g, front[2], edge, active ? 6 : 3.5);
+      spark(g, front[0], edge, 4);
+      return;
+    }
     // Standing sheets have a lit bevel, a folded corner and depth along the board.
     const p = (x, z, depth = 0) => iso(base, depth, -x, 13 + z);
     const face = d => [[-28,0],[28,0],[28,62],[11,79],[-28,79]]
@@ -210,7 +237,7 @@ function traceModel() {
     spark(g, p(-23,1), edge, 5);
   }
 
-  // A fan of filaments around each cubic route projects into a single openat path.
+  // A fan of filaments around each cubic route projects into a single syscall path.
   function route(id, t, strand = 0) {
     const dir = id ? 1 : -1;
     const u = 1 - t;
@@ -225,7 +252,7 @@ function traceModel() {
   }
   function ribbon(id) {
     const active = selected === id;
-    const c = id ? amber : blue;
+    const c = palette(id);
     const points = offset => Array.from({length: 81}, (_,i) => route(id,i/80,offset));
     const axis = points(0);
     const color = gradient(185, 0, 285, 0, blue[0], blue[1], blue[0], c[1], c[2]);
@@ -269,7 +296,7 @@ function traceModel() {
     chip();
     for (const id of [0, 1]) {
       g.globalAlpha = selected === id ? 1 : .85;
-      documentNode(id);
+      endpoint(id);
     }
     g.globalAlpha = 1;
   }
@@ -296,7 +323,7 @@ function traceModel() {
     // Light up the worker first, travel along the syscall, then focus on the result.
     const u = Math.max(0, Math.min(1, (t - .1) / .62));
     const head = u * u * (3 - 2 * u);
-    const color = selected && head > .62 ? amber : blue;
+    const color = head > .62 ? palette(selected) : blue;
     light.globalCompositeOperation = "lighter";
     if (t < .32) {
       const pulse = Math.sin(Math.PI * t / .32);
@@ -323,7 +350,7 @@ function traceModel() {
     }
     light.globalAlpha = 1;
   }
-  // The paths and the file labels both select the corresponding record.
+  // The paths and endpoint labels both select the corresponding record.
   function pick(e) {
     const rect = motion.getBoundingClientRect();
     const x = (e.clientX - rect.left) * width / rect.width;
@@ -341,9 +368,10 @@ function traceModel() {
     const id = pick(e);
     if (id >= 0) panel.querySelectorAll(".target")[id].click();
   });
-  return { frame, select(id) {
+  return { frame, select(id, isNetwork) {
     frame(null);
-    if (selected !== id) {
+    if (selected !== id || network !== isNetwork) {
+      network = isNetwork;
       selected = id;
       paint();
     }

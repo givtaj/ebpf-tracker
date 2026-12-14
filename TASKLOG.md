@@ -15,7 +15,7 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 ### Trace reading redesign
 
 - 2026-12-14 | Redesign the offline viewer and report, verify replay, live mode and all captures | Codex | Running | `crates/ebpf-tracker-viewer/`, `scripts/render-trace-report.js`
-- 2026-12-14 | Extend the public explorer with the retry trace and align the site | Site agent | Running | `site/`
+- 2026-12-14 | Extend the public explorer with the retry trace and align the site | Site agent | Completed | `site/`
 - 2026-12-14 | Capture original desktop and phone baselines | Screenshot agent | Completed | `output/playwright/before/`
 - 2026-12-14 | Cross-check trace attribution and outcome semantics | Data reviewer | Completed | Viewer tests and review note
 

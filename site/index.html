@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#03060d">
-  <meta name="description" content="Follow two Linux openat calls from an Axum worker. Replay a synthetic trace, inspect a missing path and compare the file that opened.">
+  <meta name="description" content="Inspect Linux system calls from a container. Replay a network retry and a failed file open, compare the results and see the original JSON.">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
-  <title>ebpf-tracker · Trace a file open</title>
+  <title>ebpf-tracker · Explore Linux system calls</title>
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <link rel="preload" href="fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
@@ -24,6 +24,10 @@
     <symbol id="reset-icon" viewBox="0 0 24 24"><path d="M3 4v6h6M3.3 10a9 9 0 1 1 2.2 8"/></symbol>
     <symbol id="ok" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
     <symbol id="fail" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m-6 0 6-6"/></symbol>
+    <symbol id="pending" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="file" viewBox="0 0 24 24"><path d="M4 3h10l6 6v12H4zm10 0v6h6M8 13h8m-8 4h5"/></symbol>
+    <symbol id="network" viewBox="0 0 24 24"><path d="M5 8h14l-4-4M19 16H5l4 4"/><circle cx="4" cy="8" r="1"/><circle cx="20" cy="16" r="1"/></symbol>
+    <symbol id="database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></symbol>
     <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></symbol>
     <symbol id="compare-icon" viewBox="0 0 24 24"><path d="M3 8h17l-5-5m6 13H4l5 5"/></symbol>
     <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m8 0h8"/></symbol>
@@ -36,7 +40,8 @@
     <a class="brand" href="#top"><img src="mark.svg" alt="" width="34" height="34">ebpf-tracker</a>
     <nav aria-label="Main navigation">
       <a href="#explorer">Explorer</a>
-      <a href="#guide"><span>Capture </span>guide</a>
+      <a class="cases-link" href="#cases">Use cases</a>
+      <a class="guide-link" href="#guide"><span>Capture </span>guide</a>
       <a class="github" href="https://github.com/givtaj/ebpf-tracker" aria-label="GitHub repository"><svg aria-hidden="true"><use href="#github"/></svg><span>GitHub</span><svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
     </nav>
   </header>
@@ -44,38 +49,36 @@
     <section class="hero wrap" aria-labelledby="headline">
       <div class="intro">
         <p class="eyebrow"><svg aria-hidden="true" viewBox="0 0 32 20"><path d="M1 11h7l4-9 6 16 4-10 3 3h6"/></svg> Linux system calls</p>
-        <h1 id="headline">Trace a <br><span>file open.</span></h1>
-        <p class="question">Which file did the process try to open, and what did Linux return?</p>
+        <h1 id="headline">One request.<br><span>Two attempts.</span></h1>
+        <p class="question">ebpf-tracker records Linux system calls. Inspect the two writes behind a Node API retry.</p>
         <div class="actions">
           <button class="primary js" data-play><svg aria-hidden="true"><use href="#play"/></svg><span>Replay trace</span></button>
           <a id="inspect" href="#explorer">Inspect failed file opens <svg aria-hidden="true"><use href="#down"/></svg></a>
         </div>
       </div>
-      <figure class="model" aria-label="Synthetic trace for axum-worker, PID 42">
+      <figure class="model" aria-labelledby="caption">
         <canvas id="scene" aria-hidden="true"></canvas>
         <canvas id="motion" aria-hidden="true"></canvas>
-        <div class="process"><strong>axum-worker</strong><span>PID 42</span></div>
-        <span class="call first">openat</span><span class="call second">openat</span>
-        <button class="target success" data-event="0" aria-controls="readout" disabled>
-          <time datetime="PT0.1S">+100 ms</time><span class="name">file-open-control.txt</span>
-          <span class="outcome"><svg aria-hidden="true"><use href="#ok"/></svg>fd 3 <span>Opened</span></span>
-          <span class="sr">Select the control file in /data</span>
-        </button>
-        <button class="target missing" data-event="1" aria-controls="readout" disabled>
-          <time datetime="PT0.2S">+200 ms</time><span class="name">fixture-missing-input.txt</span>
-          <span class="outcome"><svg aria-hidden="true"><use href="#fail"/></svg>-2 <span>ENOENT</span></span>
-          <span class="sr">Select the missing file in /data</span>
-        </button>
-        <figcaption class="sr">One synthetic process made two openat calls 100 ms apart. Select a file to inspect its Linux result.</figcaption>
+        <div class="process"><strong></strong><span></span></div>
+        <span class="call first"></span><span class="call second"></span>
+        <button class="target" aria-controls="readout"><time></time><span class="name"></span><span class="outcome"></span></button>
+        <button class="target" aria-controls="readout"><time></time><span class="name"></span><span class="outcome"></span></button>
+        <figcaption class="sr" id="caption"></figcaption>
       </figure>
     </section>
     <section id="explorer" tabindex="-1" aria-labelledby="explorer-title">
       <div class="wrap">
         <div class="section-head row">
-          <div class="title-row"><h2 id="explorer-title">Trace explorer</h2><span class="tag">Synthetic data</span></div>
-          <a class="source" href="https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.5/crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl">View source fixture <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
+          <h2 id="explorer-title">Trace explorer</h2>
+          <fieldset class="stories js"><legend class="sr">Choose a trace</legend>
+            <label><input type="radio" name="story" value="retry" checked><span><svg aria-hidden="true"><use href="#network"/></svg>API retry</span></label>
+            <label><input type="radio" name="story" value="file"><span><svg aria-hidden="true"><use href="#file"/></svg>Missing file</span></label>
+          </fieldset>
         </div>
-        <p class="note">ebpf-tracker records Linux system calls from a containerized Rust API. This Axum sample runs entirely in your browser.</p>
+        <div class="context js">
+          <span class="tag" id="origin"></span><p class="note"></p>
+          <a class="source" href="https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.6/crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl">View source fixture <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
+        </div>
         <div class="instrument js">
           <div class="transport">
             <div class="controls">
@@ -83,30 +86,20 @@
               <button class="round" data-play aria-label="Replay trace"><svg aria-hidden="true"><use href="#play"/></svg></button>
               <button id="next" aria-label="Next event" title="Next event"><svg aria-hidden="true"><use href="#step"/></svg></button>
             </div>
-            <div class="timeline" role="group" aria-label="Event times from session start">
-              <span class="start">0 ms</span>
-              <button class="point success" data-event="0" aria-controls="readout" aria-label="Select first open at +100 ms">+100 ms</button>
-              <button class="point missing" data-event="1" aria-controls="readout" aria-label="Select second open at +200 ms">+200 ms</button>
-            </div>
+            <div class="timeline" role="group" aria-label="Events in capture order, times from session start"></div>
             <button id="reset" title="Reset explorer"><svg aria-hidden="true"><use href="#reset-icon"/></svg>Reset</button>
           </div>
           <div class="evidence">
             <div class="list">
-              <div class="row"><h3>File opens</h3><span id="event-count"></span></div>
-              <fieldset><legend class="sr">Filter file opens</legend>
+              <div class="row"><h3 id="list-title"></h3><span id="event-count"></span></div>
+              <fieldset><legend class="sr">Filter by result</legend>
                 <label><input type="radio" name="filter" value="all" checked><span>All</span></label>
+                <label><input type="radio" name="filter" value="pending"><span>In progress</span></label>
                 <label><input type="radio" name="filter" value="missing"><span>Failed</span></label>
                 <label><input type="radio" name="filter" value="success"><span>Successful</span></label>
               </fieldset>
-              <div id="events" role="group" aria-label="Select a file open">
-                <button class="event success" data-event="0" aria-controls="readout">
-                  <span class="outcome"><svg aria-hidden="true"><use href="#ok"/></svg>Opened</span><time datetime="PT0.1S">+100 ms</time><code>/data/file-open-control.txt</code>
-                </button>
-                <button class="event missing" data-event="1" aria-controls="readout">
-                  <span class="outcome"><svg aria-hidden="true"><use href="#fail"/></svg>File not found</span><time datetime="PT0.2S">+200 ms</time><code>/data/fixture-missing-input.txt</code>
-                </button>
-              </div>
-              <p class="timing">Times are relative to session start. The opens are 100 ms apart. Their durations are unknown. Playback is slowed down.</p>
+              <div id="events" role="group" aria-labelledby="list-title"></div>
+              <p class="timing"></p>
             </div>
             <section id="readout" tabindex="-1" aria-labelledby="result">
               <div class="row"><p class="label">Linux result</p><time id="stamp" datetime="PT0.2S"></time></div>
@@ -116,7 +109,8 @@
               <dl>
                 <div><dt>Process</dt><dd id="worker"></dd></div>
                 <div><dt>PID</dt><dd id="pid"></dd></div>
-                <div><dt>Syscall</dt><dd>openat</dd></div>
+                <div><dt>Syscall</dt><dd id="syscall"></dd></div>
+                <div id="descriptor"><dt>FD</dt><dd id="fd"></dd></div>
                 <div><dt>Return</dt><dd id="returned"></dd></div>
                 <div><dt>errno</dt><dd id="errno"></dd></div>
               </dl>
@@ -125,9 +119,9 @@
                 <button id="raw" aria-expanded="false" aria-controls="json"><svg aria-hidden="true"><use href="#code"/></svg>Original JSON</button>
               </div>
               <div id="comparison" hidden>
-                <h4>Both opens by axum-worker</h4>
+                <h4></h4>
                 <div id="pairs"></div>
-                <p>The same process received a descriptor for the control file. Linux couldn’t find the second path.</p>
+                <p></p>
               </div>
               <div class="snippet" id="json" hidden><pre><code id="record"></code></pre><button data-copy="record" aria-label="Copy JSON record" title="Copy JSON record"><svg aria-hidden="true"><use href="#copy"/></svg></button></div>
             </section>
@@ -135,10 +129,32 @@
           <p id="announcement" class="sr" role="status"></p>
         </div>
         <div class="fallback">
-          <p>Both <code>openat</code> events came from <code>axum-worker</code>, PID 42. The times are relative to session start. The 100 ms gap tells us how far apart the records are. Each call’s duration is unknown.</p>
+          <p>In a test, a mock email provider dropped the first reply to a single <code>POST /notify</code>. Node (PID 560) attempted to connect to <code>127.0.0.1:9090</code> on descriptor 23 at +398 and +405 ms. Both returned EINPROGRESS. The kernel accepted 179 bytes on that descriptor at +399 and +405 ms. The capture cannot confirm delivery or identify HTTP requests.</p>
+          <p>In a separate synthetic example, two <code>openat</code> events came from <code>axum-worker</code>, PID 42. The times are relative to session start. The 100 ms gap tells us how far apart the records are. Each call’s duration is unknown.</p>
           <p>+100 ms · <code>/data/file-open-control.txt</code> opened with descriptor <code>3</code> and errno <code>0</code>. The record says nothing about reads.</p>
           <p>+200 ms · <code>/data/fixture-missing-input.txt</code> returned <code>-2</code> and errno <code>2</code> (ENOENT). Linux couldn’t find the path.</p>
         </div>
+      </div>
+    </section>
+    <section class="wrap" id="cases" aria-labelledby="cases-title">
+      <h2 id="cases-title">What else can you trace?</h2>
+      <div class="guide-grid">
+        <article>
+          <h3><svg aria-hidden="true"><use href="#database"/></svg>Did the pool reduce connects?</h3>
+          <p>Two test runs sent the same 21 GET requests. The API made 21 connection attempts to <code>127.0.0.1:5432</code> with a new database client per request. With a pool, it made one.</p>
+          <dl class="bars">
+            <div><dt>Per request</dt><dd><meter min="0" max="21" value="21" aria-label="Per request"></meter>21</dd></div>
+            <div><dt>Pooled</dt><dd><meter min="0" max="21" value="1" aria-label="Pooled"></meter>1</dd></div>
+          </dl>
+        </article>
+        <article>
+          <h3><svg aria-hidden="true"><use href="#terminal"/></svg>What did the AI agent run?</h3>
+          <p>A simulated coding agent ran <code>sh</code>, <code>git</code>, <code>mkdir</code>, <code>cat</code> and <code>rm</code>. Of 290 opens, 43 failed. Thirty failures involved <code>.git/</code> paths, where Git often checks for optional files.</p>
+          <dl class="bars">
+            <div><dt>Under .git/</dt><dd><meter min="0" max="43" value="30" aria-label="Open failures under .git/"></meter>30</dd></div>
+            <div><dt>Other paths</dt><dd><meter min="0" max="43" value="13" aria-label="Other open failures"></meter>13</dd></div>
+          </dl>
+        </article>
       </div>
     </section>
     <section class="wrap" id="guide" aria-labelledby="guide-title">
@@ -146,21 +162,21 @@
       <div class="guide-grid">
         <article>
           <h3><svg aria-hidden="true"><use href="#terminal"/></svg>Replay offline</h3>
-          <p>The alpha.5 host CLI bundles the example and viewer. Install Node.js, then run this command if the CLI is on your PATH. Replay works without Docker or a checkout.</p>
+          <p>The alpha.6 host CLI bundles the synthetic Axum missing-file example and viewer. Install Node.js, then run this command if the CLI is on your PATH. Replay works without Docker or a checkout.</p>
           <div class="snippet"><code id="command">ebpf-tracker replay --example</code><button class="js" data-copy="command" aria-label="Copy replay command" title="Copy replay command"><svg aria-hidden="true"><use href="#copy"/></svg></button></div>
           <p>Inside the extracted archive, include the local path.</p>
           <div class="snippet"><code id="archive">./ebpf-tracker replay --example</code><button class="js" data-copy="archive" aria-label="Copy archive replay command" title="Copy archive replay command"><svg aria-hidden="true"><use href="#copy"/></svg></button></div>
           <p>Open the local URL the CLI prints, then select <b>Inspect failed file opens</b>. Press Ctrl-C to stop the viewer.</p>
           <p>Host archives support Linux x86_64 and Intel macOS. For other architectures, build from the tagged source.</p>
-          <div class="links"><a href="https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.5">Download alpha.5 <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
-          <a href="https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.5/docs/cli.md#install">Install guide <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a></div>
+          <div class="links"><a href="https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.6">Download alpha.6 <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
+          <a href="https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.6/docs/cli.md#install">Install guide <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a></div>
         </article>
         <article>
           <h3><svg aria-hidden="true"><use href="#layers"/></svg>Capture on Linux</h3>
           <p>To record your own Axum API, use an isolated, trusted development or CI host running native Linux amd64 or arm64 with working eBPF and tracefs.</p>
           <p>The agent needs privileged Docker and host PID access. Install the matching runtime in a Debian 12 Bookworm app image with an existing non-root app user.</p>
           <p>The capture covers the process tree for the session. It doesn’t link calls to individual HTTP requests.</p>
-          <a href="https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.5/docs/in-container.md">Read the capture guide <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
+          <a href="https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.6/docs/in-container.md">Read the capture guide <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
         </article>
       </div>
     </section>
