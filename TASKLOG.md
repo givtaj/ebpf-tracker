@@ -12,6 +12,10 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ## Active
 
+### Alpha.6 release
+
+- 2026-12-14 | Task: Publish the capture-trust, application-identity, collector-version and no-BTF changes as alpha.6 | Owner: Claude Code | Status: release preparation. CI on `main` passed at `957f314` before the version bump. | Output: tagged release, public archives and alpha validation record
+
 ### Application identity
 
 - 2026-12-09 | Task: Stop the in-container agent from changing the application it starts (review next step 3: supplementary groups, `HOME`, forwarded signals, a capture name per run) | Owner: Claude Code | Status: implemented on top of the capture-trust branch. Workspace tests pass. On Linux 6.18 x86_64 with bpftrace 0.20.2 and with 0.17.0, the release Bookworm ships, run without Docker: the application has its account's groups and a group added from outside, reads a file that only a supplementary group may read, and receives each of the 14 standard signals the agent passes on and three real-time signals, in the order sent, while the agent keeps running; the Axum/PostgreSQL fixture passes its validator with the new identity checks. A second reading before any push found two faults in the signal passing, both fixed here with tests and tried again: started under `nohup`, the application lost the ignore and a hangup ended it, and a pause followed within 20 ms by a continue left it stopped. The Docker `group_add` path and the new lifecycle case have not run yet: they need the `in-container-alpha` jobs. | Output: `--output-dir`, group and environment handling in the launcher, signal forwarding in the supervisor, identity checks in the Axum fixture

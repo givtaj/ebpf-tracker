@@ -1,8 +1,8 @@
 # Trace an API inside its Docker container
 
-This guide targets **alpha.5**, including completed file-open results and a
+This guide targets **alpha.6**, including completed file-open results and a
 [missing-file debugging walkthrough](../examples/axum-container/README.md).
-Use the matching alpha.5 runtime and replay CLI to inspect the file path,
+Use the matching alpha.6 runtime and replay CLI to inspect the file path,
 process and error. Older captures without outcome fields remain unknown.
 See [alpha validation](./alpha-validation.md) for publication status and evidence.
 
@@ -29,7 +29,7 @@ the same full capture assertions.
 
 ## Obtain the package
 
-The alpha.5 release gates a runtime `.deb` for each native Linux architecture:
+The alpha.6 release gates a runtime `.deb` for each native Linux architecture:
 
 | Application image and Docker host | Runtime package suffix |
 | --- | --- |
@@ -42,7 +42,7 @@ is outside this release's validation. Each package must pass its own native
 installed-package gate; a successful cross-build alone is insufficient.
 
 To download the
-[alpha.5 package](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.5),
+[alpha.6 package](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.6),
 run this from your application's Docker build context. Set `runtime_arch` to
 `arm64` for a native ARM64 image/engine, or leave `amd64` for native x86_64:
 
@@ -56,8 +56,8 @@ run this from your application's Docker build context. Set `runtime_arch` to
   esac
   mkdir -p vendor
   cd vendor
-  release=https://github.com/givtaj/ebpf-tracker/releases/download/v0.2.0-alpha.5
-  package="ebpf-tracker-runtime_0.2.0-alpha.5_${runtime_arch}.deb"
+  release=https://github.com/givtaj/ebpf-tracker/releases/download/v0.2.0-alpha.6
+  package="ebpf-tracker-runtime_0.2.0-alpha.6_${runtime_arch}.deb"
   curl --fail --location --output "$package" "$release/$package"
   curl --fail --location --output SHA256SUMS "$release/SHA256SUMS"
   checksum="$(awk -v name="$package" '$2 == name { print }' SHA256SUMS)"
@@ -85,10 +85,10 @@ bash scripts/build-runtime-deb.sh --platform linux/amd64 --output-dir dist/runti
 ```
 
 Local builds use Debian-style names such as
-`ebpf-tracker-runtime_0.2.0~alpha.5_arm64.deb`. Release downloads use
-`ebpf-tracker-runtime_0.2.0-alpha.5_arm64.deb` because GitHub rewrites `~` in
+`ebpf-tracker-runtime_0.2.0~alpha.6_arm64.deb`. Release downloads use
+`ebpf-tracker-runtime_0.2.0-alpha.6_arm64.deb` because GitHub rewrites `~` in
 asset names. The same rule applies to amd64. Both forms contain Debian package
-version `0.2.0~alpha.5`; the agent prints `0.2.0-alpha.5`. Copy a verified
+version `0.2.0~alpha.6`; the agent prints `0.2.0-alpha.6`. Copy a verified
 source build into the application context as `vendor/ebpf-tracker-runtime.deb`.
 
 Pin and checksum the package in CI. The launcher is different from the host
@@ -323,7 +323,7 @@ For a locally built package instead:
 
 ```bash
 bash scripts/in-container-smoke.sh \
-  --package dist/runtime/ebpf-tracker-runtime_0.2.0~alpha.5_amd64.deb
+  --package dist/runtime/ebpf-tracker-runtime_0.2.0~alpha.6_amd64.deb
 ```
 
 Use the `_arm64.deb` package for a native arm64 Docker engine. The fixture does
@@ -352,9 +352,9 @@ The four event kinds report process execution, file opens, writes, and connectio
 attempts for the launched process tree. Since alpha.4, in-container file-open records
 include return values and errno; alpha.3 and generic command captures leave these
 outcomes unknown. A successful open does not prove a successful read or write.
-The agent on `main` also records what each write or socket send returned and
-the address each connect was given. The published alpha.5 package and generic
-command captures record the size a `write` asked for and the descriptor of a
+From alpha.6 the agent also records what each write or socket send returned
+and the address each connect was given. The alpha.5 and earlier packages and
+generic command captures record the size a `write` asked for and the descriptor of a
 connect, nothing more.
 The probes do not capture HTTP bodies,
 database contents, SQL statements, reads, route names, request IDs, latency,
@@ -362,10 +362,10 @@ or request-to-syscall causality.
 
 ## Check that a capture is complete
 
-This section and the next describe the agent on `main`. The published alpha.5
+This section and the next describe the agent from alpha.6 on. The alpha.5
 package is older and has
-[known capture defects](#known-defects-in-the-published-alpha5-package). Build
-the package from this checkout, as shown under
+[known capture defects](#known-defects-in-the-published-alpha5-package). Use
+the alpha.6 package, or build one from this checkout, as shown under
 [Obtain the package](#obtain-the-package), to get the behaviour described here.
 
 The agent ends every capture with eight `aggregate` records, always in this
@@ -567,8 +567,9 @@ What differs on the newer releases:
 
 ## Known defects in the published alpha.5 package
 
-The alpha.5 runtime package was built before the fixes above. A capture taken
-with it has these defects, and nothing in the file says so:
+The alpha.5 runtime package was built before the fixes above, which alpha.6
+ships. A capture taken with it has these defects, and nothing in the file says
+so:
 
 - Only `openat` is traced. Opens made with `open`, `openat2` or `creat` are
   missing. A static musl binary on x86_64 opens files with `open`.

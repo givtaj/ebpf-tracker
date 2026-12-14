@@ -1,6 +1,6 @@
 # Axum In-Container Alpha
 
-Release line: `0.2.0-alpha.5`. See [alpha validation](./alpha-validation.md)
+Release line: `0.2.0-alpha.6`. See [alpha validation](./alpha-validation.md)
 for publication status and exact-artifact evidence. The selected workflow installs a
 native tracing agent inside an existing Bookworm application image and starts
 the Axum API through that agent. Roots supplied the reference Docker layout;
@@ -35,7 +35,7 @@ to an already-running API or stop collection independently of the server.
   Since alpha.4, the in-container agent pairs `openat` entry and exit by Linux
   thread ID and records the return value and errno. The other three event
   kinds, generic command tracing and older captures retain entry-only semantics.
-  On `main` after alpha.5, the agent also records `open`, `openat2` and `creat`
+  From alpha.6, the agent also records `open`, `openat2` and `creat`
   as `open_at`, and records each exec when it completes, with its path and result.
 - Application stdout/stderr separate from a newly created JSONL output file.
 - Bookworm runtime packages for native amd64 and arm64 Linux Docker hosts.
@@ -96,7 +96,7 @@ and in run mode. There, write counts are the bytes requested through
 `sendmsg` is not recorded. Connections contain a file descriptor, not a
 destination.
 
-On `main`, every event of the in-container agent records a completed call. A
+From alpha.6, every event of the in-container agent records a completed call. A
 `write` event covers `write`, `pwrite64`, `writev`, `pwritev`, `pwritev2`,
 `sendto` and `sendmsg`, and holds the descriptor, the result and the bytes
 the kernel took. A `connect` event holds the address the program passed and
@@ -116,12 +116,12 @@ A program started with `exec` from a thread other than the main thread is not
 traced. An `execve` record names the caller, not the program. A path can be
 recorded empty, and a newline in a path can forge a record.
 
-These are fixed on `main`, where every capture also closes with totals that
+These are fixed in alpha.6, where every capture also closes with totals that
 state how many events it is missing. The capture guide describes
 [the totals](./in-container.md#check-that-a-capture-is-complete),
 [the limits that remain](./in-container.md#what-a-capture-leaves-out) and
 [the alpha.5 defects](./in-container.md#known-defects-in-the-published-alpha5-package).
-On `main` the application also keeps the groups, `HOME`, `USER` and `LOGNAME`
+From alpha.6 the application also keeps the groups, `HOME`, `USER` and `LOGNAME`
 of its own account, and receives the signals that are not a stop request.
 
 Do not market this alpha as complete network visibility, request tracing,
