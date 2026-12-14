@@ -3,6 +3,7 @@
 This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
+- Use a shared trace workspace for replay, live input and offline reports. Show related writes, keep live selection stable and limit comparisons to relevant records.
 - Draw each site story as two selectable ribbons, use the new light theme, and keep Previous and Next inside the selected results.
 - The trace reading review documents the tested capture totals, UI changes and remaining limits of the event contract.
 - The HTML report now embeds the same full timeline, filters, comparisons and trace data as the viewer. The source walkthrough covers report export and the limits of inferred writes.

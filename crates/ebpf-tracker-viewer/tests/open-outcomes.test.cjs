@@ -63,13 +63,13 @@ test("failure evidence survives subsequent activity, stays bounded, and resets o
 // Exercise the actual inline script. Its replay dataset is stable during seeks,
 // while the bounded /snapshot contract follows the cursor (tested above).
 function browser(report) {
-  const elements = new Map(), callbacks = new Map();
+  const elements = new Map(), callbacks = new Map(), listeners = new Map();
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
       innerHTML: "", textContent: "", value: "", style: {}, dataset: {},
       clientWidth: 900, clientHeight: 104, parentElement: {},
       querySelector: key => element(id + " " + key),
-      querySelectorAll: () => [], setAttribute() {}, addEventListener() {},
+      querySelectorAll: () => [], setAttribute() {}, addEventListener() {}, focus() {},
       getContext: () => ({
         scale() {}, fillRect() {}, beginPath() {}, arc() {}, fill() {}, stroke() {},
         moveTo() {}, lineTo() {}, closePath() {}
@@ -78,7 +78,7 @@ function browser(report) {
     return elements.get(id);
   }
   const context = vm.createContext({
-    document: { getElementById: element, addEventListener() {} },
+    document: { getElementById: element, addEventListener(name, handler) { listeners.set(name, handler); } },
     window: { addEventListener() {} }, location: { hash: "" },
     EventSource: class { addEventListener(name, handler) { callbacks.set(name, handler); } }
   });
@@ -86,13 +86,66 @@ function browser(report) {
   const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
   vm.runInContext(script, context);
   let generation = 0;
-  return { element, html, callbacks, show(records) {
+  function selectRow(index) {
+    element("rows").onclick({ target: { closest: () => ({ dataset: { row: String(index) } }) } });
+  }
+  function clickAction(action) {
+    return listeners.get("click")({ target: { closest: selector =>
+      selector === "[data-action]" ? { dataset: { action } } : null } });
+  }
+  return { element, html, callbacks, selectRow, clickAction, show(records) {
     const data = { records, mode:"replay", name:"capture", generation:++generation,
       replay:{ supported:true, ended:true, speed:1 }, progress:{ emitted:records.length },
       library:[], skipped:0 };
     callbacks.get("capture")({ data:JSON.stringify(data) });
   } };
 }
+
+test("live reconnect keeps the selected record across JSON copies and window shifts", () => {
+  const ui = browser();
+  const records = ["first", "next", "selected", "last"].map(file =>
+    open({ file: "/data/" + file, return_value: 3, errno: 0 }));
+  function capture(records, omitted = 0) {
+    ui.callbacks.get("capture")({ data: JSON.stringify({
+      mode: "live", name: "capture", generation: 1, records, omitted, library: [], skipped: 0
+    }) });
+  }
+  capture(records.slice(0, 3));
+  ui.selectRow(2);
+  assert.match(ui.element("detail").innerHTML, /\/data\/selected/);
+  capture(records);
+  assert.match(ui.element("detail").innerHTML, /\/data\/selected/);
+  capture(records.slice(1), 1);
+  assert.match(ui.element("detail").innerHTML, /\/data\/selected/);
+});
+
+test("connect comparison pairs the retry with its own address", async () => {
+  const ui = browser();
+  const connect = (port, time) => ({ type: "syscall", kind: "connect", comm: "node", pid: 560,
+    fd: 23, timestamp_unix_ms: time, address: "127.0.0.1:" + port, return_value: -115, errno: 115 });
+  ui.show([connect(5432, 141), connect(9090, 398), connect(9090, 405)]);
+  ui.selectRow(2);
+  assert.match(ui.element("detail").innerHTML, /toggle-compare/);
+  await ui.clickAction("toggle-compare");
+  const detail = ui.element("detail").innerHTML;
+  assert.match(detail, /data-action="event:1"/);
+  assert.doesNotMatch(detail, /127\.0\.0\.1:5432/);
+});
+
+test("file comparisons exclude unrelated opens and unmatched writes by the same PID", () => {
+  const ui = browser();
+  const write = fd => ({ type: "syscall", kind: "write", comm: "axum-fixture", pid: 42,
+    timestamp_unix_ms: 100, fd, bytes: 20, return_value: 20, errno: 0 });
+  ui.show([
+    open({ file: "/etc/ld.so.cache", return_value: 3, errno: 0 }), write(1),
+    open({ file: "/repo/src.js", return_value: 4, errno: 0 }), write(4)
+  ]);
+  for (const index of [2, 3]) {
+    ui.selectRow(index);
+    assert.match(ui.element("detail").innerHTML, /\/repo\/src\.js/);
+    assert.doesNotMatch(ui.element("detail").innerHTML, /toggle-compare/);
+  }
+});
 
 test("the walkthrough selects the failed open, shows the control, and clears on source change", () => {
   const file = path.join(__dirname, "../demo-library/axum-missing-file.jsonl");
