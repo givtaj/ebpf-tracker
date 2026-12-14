@@ -29,12 +29,23 @@ terminal to close the viewer. [Inspect the two open records](./crates/ebpf-track
 
 ![Failed File Opens shows one successful open and one failure. The axum-worker failure row gives the missing path, ENOENT and return value -2.](./docs/images/failed-file-opens.png)
 
-To preview the same example directly from a source checkout with Node.js:
+### Try the redesigned viewer from source
+
+The checkout adds a whole-session timeline, capture health and an event
+inspector. The published alpha.6 binary shown above has the earlier interface.
+Use Node.js to try the same example from this checkout.
 
 ```sh
 node crates/ebpf-tracker-viewer/assets/live-trace-matrix.js \
   --replay crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl
 ```
+
+Choose **Inspect failed file opens** and **Compare with control** to see
+both kernel results. To compare two saved captures, replay the first file
+and select **Compare captures** to open the second in your browser.
+[Explore the controls and export a standalone HTML report](./crates/ebpf-tracker-viewer/README.md#read-a-capture).
+
+![The source viewer shows the two Axum opens, their capture times and the missing path.](./docs/images/trace-reader.png)
 
 ## Choose a workflow
 

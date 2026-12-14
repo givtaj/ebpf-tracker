@@ -16,9 +16,11 @@ cargo viewer --replay crates/ebpf-tracker-viewer/demo-library/session-io-demo.js
 cargo viewer --port 43118 --replay datasets/synthetic-jsonl-demo/events.jsonl
 ```
 
-Replay controls include restart, pause/resume, step forward/backward,
-fast-forward, speed, interval, and jump size. `--focus-comm` filters records to
-one command before processing:
+Replay controls include restart, pause, play, one-record steps in either
+direction, speed and a time scrubber. The optional CLI setting
+`--interval-ms` spaces records evenly until you choose a speed. Neither
+setting changes timestamps. `--focus-comm` filters syscalls to one command
+before processing. Use the process menu instead to retain the whole capture.
 
 ```bash
 cargo viewer --speed 2 --interval-ms 50 --focus-comm node \
@@ -27,6 +29,58 @@ cargo viewer --speed 2 --interval-ms 50 --focus-comm node \
 
 The bundled fixtures use the shared JSON contract, including `open_at` for the
 JSON event kind (`openat` remains the raw/aggregate spelling).
+
+## Read a capture
+
+The redesigned reader is available from this checkout. The header counts
+syscalls. Session headers and aggregates set the time bounds but do not add
+events. The overview covers the loaded capture throughout replay. The playhead
+tracks elapsed time, and stepping or scrubbing selects the latest matching
+event at that position. The bounded `/snapshot` response tracks replay progress
+for CLI tools. Its recent lists are separate from the full event browser.
+
+- **Programs** counts events by command name. Select a name to focus the lanes
+  and event list. A failed exec shows the attempted path under the caller’s
+  name. A subsequent search attempt may have succeeded.
+- **Files** shows distinct paths and highlights inferred writes. Select the
+  arrow to inspect all paths and unmatched writes. **Failed opens** groups by
+  process name and directory. Git checks returning ENOENT under `.git` are
+  folded as possible probes. Use **Inspect failed file opens** or
+  `#failed-file-opens` to see every failure, including probes.
+- **Network** lists connect attempts, times and kernel-accepted bytes. Pending
+  attempts include EINPROGRESS. The reader pairs writes with the latest known
+  open or connect on the same PID and descriptor in capture order. It drops
+  stale matches on new connects and execution boundaries. Missing closes,
+  duplication and reuse make these inferences uncertain. Equal write sizes
+  cannot establish a retry, an HTTP request or delivery.
+- **Capture health** opens the recorded aggregates, including missed events,
+  path length limits, untracked tasks and unparsed lines. The viewer reports
+  skipped input lines separately. Missing health metrics remain unknown.
+- **Session timeline** includes quiet periods up to the last record. Use
+  **Fit activity** to zoom to the last syscall. Drag over the chart or enter
+  milliseconds with **Select range** to restrict the list and seek replay.
+  Choose **Full session** to restore the complete axis.
+- **Events** supports text search, outcome and syscall filters. Select a row
+  or use the up and down arrows. Hover a time for the original UTC timestamp.
+  Inspect **Original JSON** to distinguish recorded fields from derived data.
+  **Compare with control** opens the successful Axum example beside its failure.
+- **Compare captures** opens a second JSONL file entirely in your browser.
+  Compare connect attempts and matched bytes by address alongside capture
+  health. The file stays local.
+
+## Standalone HTML report
+
+From the repository root, run
+
+```bash
+node scripts/render-trace-report.js crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl report.html
+```
+
+Open `report.html` in a browser with JavaScript enabled. The file embeds the
+viewer, font and records, so the timeline, comparison and inspector work
+offline without a server. An optional third argument sets the initial process
+focus. The file includes **all parsed records**, even those outside the focus.
+Review it for sensitive data before sharing.
 
 ## Live Mode
 
@@ -70,7 +124,11 @@ port is occupied, the viewer tries up to 16 subsequent ports. Browser opening
 is attempted on macOS, Linux, and Windows after the server announces its URL.
 
 `--speed` and `--interval-ms` apply only to replay. Replay controls are disabled
-for a live stream.
+for a live stream. The reader retains up to 20,000 recent live records,
+dropping 1,000 at a time and labelling the window when earlier records are
+omitted. A descriptor association outside the window may be unavailable.
+Open a saved capture for full history. Live diagnostics appear only when
+the process produces them.
 
 ## Assets And Cache
 

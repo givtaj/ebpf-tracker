@@ -3,6 +3,7 @@
 This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
+- The HTML report now embeds the same full timeline, filters, comparisons and trace data as the viewer. The source walkthrough covers report export and the limits of inferred writes.
 - The offline viewer and live dashboard now share a capture overview, health details, timeline, event filters and Linux result inspector. Saved traces support browser-local comparison.
 - Replay keeps the original event clock through pause, step and seek. Live history is bounded separately from cumulative snapshot counts.
 - The public explorer now compares two recorded network writes alongside the bundled Axum example. It also shows database pooling and coding agent cases with alpha.6 guides.
