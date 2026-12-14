@@ -296,7 +296,7 @@ loopback URL if the browser does not open automatically. You can pause, step
 and restart. Press Ctrl-C in the terminal to stop the viewer.
 
 In the source checkout, drag across the timeline to filter a time range,
-or use **Select range** with the keyboard. Select **Compare captures** to
+or use **Select range** with the keyboard. Select **Compare** to
 compare addresses and byte counts with another file. For a self-contained
 copy, [export an HTML report](../crates/ebpf-tracker-viewer/README.md#standalone-html-report).
 

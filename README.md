@@ -42,7 +42,7 @@ node crates/ebpf-tracker-viewer/assets/live-trace-matrix.js \
 
 Choose **Inspect failed file opens** and **Compare with control** to see
 both kernel results. To compare two saved captures, replay the first file
-and select **Compare captures** to open the second in your browser.
+and select **Compare** to open the second in your browser.
 [Explore the controls and export a standalone HTML report](./crates/ebpf-tracker-viewer/README.md#read-a-capture).
 
 ![The source viewer shows the two Axum opens, their capture times and the missing path.](./docs/images/trace-reader.png)

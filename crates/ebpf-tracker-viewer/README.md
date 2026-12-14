@@ -56,15 +56,23 @@ for CLI tools. Its recent lists are separate from the full event browser.
 - **Capture health** opens the recorded aggregates, including missed events,
   path length limits, untracked tasks and unparsed lines. The viewer reports
   skipped input lines separately. Missing health metrics remain unknown.
-- **Session timeline** includes quiet periods up to the last record. Use
-  **Fit activity** to zoom to the last syscall. Drag over the chart or enter
-  milliseconds with **Select range** to restrict the list and seek replay.
-  Choose **Full session** to restore the complete axis.
+- **Timeline** starts with a closer view of the activity when the end of the
+  session is quiet. The strip below the lanes shows the full session, with
+  the visible range outlined. Switch between **Full session** and **Fit
+  activity** without changing the list or replay time. Drag across the lanes
+  or use **Select range** to filter events and seek to the start of a range.
+  Select a dot to inspect a call. If several calls share a lane and timestamp,
+  choose one from the list.
 - **Events** supports text search, outcome and syscall filters. Select a row
   or use the up and down arrows. Hover a time for the original UTC timestamp.
-  Inspect **Original JSON** to distinguish recorded fields from derived data.
+  On narrow screens, switch between **Overview**, **Events** and **Inspector**
+  below the timeline. Selecting a row opens the inspector.
+- **Inspector** links writes to earlier opens or connects when the descriptor
+  matches. For equal writes to one address on different connection attempts,
+  select either time to inspect the corresponding call. Use **Original JSON**
+  to distinguish recorded fields from derived data.
   **Compare with control** opens the successful Axum example beside its failure.
-- **Compare captures** opens a second JSONL file entirely in your browser.
+- **Compare** opens a second JSONL file entirely in your browser.
   Compare connect attempts and matched bytes by address alongside capture
   health. The file stays local.
 

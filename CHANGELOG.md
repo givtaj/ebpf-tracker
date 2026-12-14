@@ -3,6 +3,7 @@
 This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
+- Update the walkthrough and review notes with the new inspector, session overview, phone navigation and keyboard checks.
 - Make same-time calls individually selectable and compare connection counts by address, with a chart for the largest difference.
 - Use a shared trace workspace for replay, live input and offline reports. Show related writes, keep live selection stable and limit comparisons to relevant records.
 - Draw each site story as two selectable ribbons, use the new light theme, and keep Previous and Next inside the selected results.
