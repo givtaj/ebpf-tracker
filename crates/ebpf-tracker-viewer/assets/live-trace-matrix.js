@@ -733,7 +733,7 @@ function startReplay(options, state, generation, onEnd) {
       onEnd(0, null);
     } else {
       state.status = replay.paused ? "paused" : "running";
-      broadcast(state, "snapshot", buildSnapshot(state));
+      broadcast(state, "position", transport(state));
     }
   };
 
@@ -817,7 +817,7 @@ function startReplay(options, state, generation, onEnd) {
           replay.intervalMs = null;
           replay.speed = value;
           if (!replay.paused && !replay.ended) resume();
-          else broadcast(state, "snapshot", buildSnapshot(state));
+          else broadcast(state, "position", transport(state));
           break;
         case "set_step_size":
           replay.stepSize = Math.max(1, Math.min(Math.floor(value || 8), 64));
@@ -829,6 +829,25 @@ function startReplay(options, state, generation, onEnd) {
   };
 }
 
+function transport(state) {
+  return {
+    mode: state.mode, status: state.status, progress: state.progress, replay: state.replay,
+    tracerEnded: state.tracerEnded, exitCode: state.exitCode, exitSignal: state.exitSignal,
+    skipped: state.skipped, intelligence: state.intelligence
+  };
+}
+
+// Send the capture once on connection or source change, then only playhead
+// updates or live records. GET /snapshot retains its bounded smoke-test API.
+function capturePayload(state) {
+  return {
+    ...transport(state), records: state.records, name: state.captureName, focusComm: state.focusComm,
+    omitted: state.omitted, diagnostics: state.diagnostics, library: buildSnapshot(state).library,
+    generation: state.sourceGeneration
+  };
+}
+
+
 function finishSource(state, generation, code, signal) {
   if (generation !== state.sourceGeneration || state.tracerEnded) {
     return;
@@ -837,7 +856,7 @@ function finishSource(state, generation, code, signal) {
   state.exitSignal = signal;
   state.tracerEnded = true;
   state.status = signal ? "stopped" : "exited";
-  broadcast(state, "snapshot", buildSnapshot(state));
+  broadcast(state, "position", transport(state));
 }
 
 function formatSourceLabel(options) {
@@ -884,14 +903,14 @@ function emptyCounters() {
 
 function diagnose(state, line) {
   state.diagnostics = (state.diagnostics + line + "\n").slice(-8192);
-  broadcast(state, "stderr", { text: line + "\n" });
+  broadcast(state, "diagnostics", state.diagnostics);
 }
 
 function handleTraceLine(line, state) {
   const { records, skipped } = parseCapture(line);
   if (skipped) {
     state.skipped++;
-    broadcast(state, "snapshot", buildSnapshot(state));
+    broadcast(state, "position", transport(state));
   }
   if (records.length) handleTraceRecord(records[0], state);
 }
@@ -908,10 +927,7 @@ function handleTraceRecord(event, state, options = {}) {
     state.records.splice(0, 1000);
     state.omitted += 1000;
   }
-  if (options.broadcast !== false) {
-    broadcast(state, "snapshot", buildSnapshot(state));
-    broadcast(state, "event", decorateEvent(event, state.startedAt));
-  }
+  if (options.broadcast !== false) broadcast(state, "record", { event, omitted: state.omitted });
 }
 
 function ingestSession(event, state) {
@@ -1025,7 +1041,7 @@ function ingestIntelligenceLine(line, state) {
     return false;
   }
   state.intelligence = status;
-  broadcast(state, "snapshot", buildSnapshot(state));
+  broadcast(state, "position", transport(state));
   return true;
 }
 
@@ -1065,7 +1081,7 @@ function loadLibraryEntry(state, entryId) {
   };
 
   beginSource(state, options);
-  broadcast(state, "snapshot", buildSnapshot(state));
+  broadcast(state, "capture", capturePayload(state));
   return { ok: true, entryId: entry.id, title: entry.title };
 }
 
@@ -1087,7 +1103,7 @@ function routeRequest(req, res, state) {
       "cache-control": "no-cache, no-transform",
       connection: "keep-alive"
     });
-    res.write(`event: snapshot\ndata: ${JSON.stringify(buildSnapshot(state))}\n\n`);
+    res.write(`event: capture\ndata: ${JSON.stringify(capturePayload(state))}\n\n`);
     state.clients.add(res);
     req.on("close", () => {
       state.clients.delete(res);
@@ -1452,2169 +1468,1273 @@ function summarize(rows) {
   };
 }
 
-function renderHtml() {
-  return `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>ebpf-tracker trace viewer</title>
-    <style>
-      :root {
-        --bg: #05080f;
-        --panel: rgba(5, 10, 18, 0.84);
-        --panel-border: rgba(57, 255, 20, 0.18);
-        --text: #dfffe1;
-        --muted: rgba(165, 255, 180, 0.68);
-        --green: #3cff14;
-        --green-soft: rgba(60, 255, 20, 0.16);
-        --amber: #ffd84d;
-        --blue: #72b6ff;
-        --red: #ff5f7a;
-      }
-
-      * {
-        box-sizing: border-box;
-      }
-
-      body {
-        margin: 0;
-        font-family: "IBM Plex Sans", "Avenir Next", sans-serif;
-        color: var(--text);
-        background: radial-gradient(circle at top, rgba(60, 255, 20, 0.08), transparent 25%), var(--bg);
-        overflow-x: hidden;
-      }
-
-      #matrix {
-        position: fixed;
-        inset: 0;
-        width: 100vw;
-        height: 100vh;
-        opacity: 0.32;
-        z-index: 0;
-      }
-
-      main {
-        position: relative;
-        z-index: 1;
-        max-width: 1620px;
-        margin: 0 auto;
-        padding: 18px 18px 32px;
-        width: 100%;
-      }
-
-      .hero {
-        display: grid;
-        gap: 16px;
-        grid-template-columns: minmax(0, 1.34fr) minmax(300px, 0.66fr);
-        margin-bottom: 16px;
-        align-items: start;
-      }
-
-      .panel {
-        background: var(--panel);
-        border: 1px solid var(--panel-border);
-        border-radius: 22px;
-        backdrop-filter: blur(10px);
-        box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
-      }
-
-      .hero-copy {
-        display: grid;
-        gap: 16px;
-        padding: 20px 22px;
-        min-width: 0;
-      }
-
-      .eyebrow {
-        margin: 0 0 10px;
-        color: var(--muted);
-        text-transform: uppercase;
-        letter-spacing: 0.16em;
-        font: 700 0.74rem/1.2 "IBM Plex Mono", monospace;
-      }
-
-      .brand-banner {
-        display: grid;
-        gap: 10px;
-        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-        margin: 0;
-      }
-
-      .brand-card {
-        padding: 12px 14px;
-        border-radius: 18px;
-        background: linear-gradient(135deg, rgba(114,182,255,0.18), rgba(60,255,20,0.1));
-        border: 1px solid rgba(114,182,255,0.24);
-        min-width: 0;
-      }
-
-      .brand-card small {
-        display: block;
-        margin-bottom: 6px;
-        color: var(--muted);
-        text-transform: uppercase;
-        letter-spacing: 0.14em;
-        font: 700 0.68rem/1.2 "IBM Plex Mono", monospace;
-      }
-
-      .brand-card strong {
-        display: block;
-        font-size: 1.1rem;
-        line-height: 1.1;
-        overflow-wrap: anywhere;
-      }
-
-      .brand-card p {
-        margin: 6px 0 0;
-        color: var(--muted);
-        font-size: 0.96rem;
-      }
-
-      .brand-card a {
-        color: #9ed4ff;
-        text-decoration: none;
-      }
-
-      .story-rail {
-        display: grid;
-        gap: 10px;
-        grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-        margin: 0;
-      }
-
-      .story-card {
-        padding: 12px 14px;
-        border-radius: 18px;
-        background: rgba(8, 14, 24, 0.78);
-        border: 1px solid rgba(123,255,185,0.16);
-        min-width: 0;
-      }
-
-      .story-card small {
-        display: block;
-        margin-bottom: 6px;
-        color: var(--muted);
-        text-transform: uppercase;
-        letter-spacing: 0.12em;
-        font: 700 0.68rem/1.2 "IBM Plex Mono", monospace;
-      }
-
-      .story-card strong {
-        display: block;
-        font-size: 0.98rem;
-        line-height: 1.15;
-        overflow-wrap: anywhere;
-      }
-
-      .story-card p {
-        margin: 6px 0 0;
-        color: var(--muted);
-        font-size: 0.94rem;
-      }
-
-      .story-card a {
-        color: var(--blue);
-      }
-
-      h1 {
-        margin: 0;
-        max-width: 12ch;
-        font-size: clamp(2.25rem, 3.8vw, 3.5rem);
-        line-height: 0.94;
-      }
-
-      .lede {
-        margin: 0;
-        max-width: 42rem;
-        color: var(--muted);
-        font-size: 0.98rem;
-        line-height: 1.55;
-      }
-
-      .status-box {
-        position: sticky;
-        top: 18px;
-        padding: 20px;
-        display: grid;
-        gap: 14px;
-        align-content: start;
-        min-width: 0;
-      }
-
-      .status-meta {
-        display: grid;
-        gap: 12px 14px;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-
-      .status-field {
-        min-width: 0;
-      }
-
-      .status-field.wide {
-        grid-column: 1 / -1;
-      }
-
-      .status-field strong {
-        display: block;
-        margin-bottom: 4px;
-      }
-
-      .status-detail {
-        display: grid;
-        gap: 8px;
-      }
-
-      .status-box > div {
-        min-width: 0;
-      }
-
-      .status-box > div small {
-        overflow-wrap: anywhere;
-      }
-
-      .status-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 10px;
-        width: fit-content;
-        padding: 10px 14px;
-        border-radius: 999px;
-        background: rgba(60, 255, 20, 0.12);
-        border: 1px solid rgba(60, 255, 20, 0.22);
-        font: 700 0.78rem/1 "IBM Plex Mono", monospace;
-        text-transform: uppercase;
-      }
-
-      .status-chip.is-warning {
-        background: rgba(255,216,77,0.12);
-        border-color: rgba(255,216,77,0.22);
-        color: var(--amber);
-      }
-
-      .status-chip.is-error {
-        background: rgba(255,95,122,0.14);
-        border-color: rgba(255,95,122,0.22);
-        color: var(--red);
-      }
-
-      .transport-deck {
-        margin-top: 0;
-        padding: 14px;
-        border-radius: 18px;
-        background:
-        linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.02)),
-          rgba(0,0,0,0.22);
-        border: 1px solid rgba(60, 255, 20, 0.14);
-        min-width: 0;
-      }
-
-      .transport-deck,
-      .library-box,
-      .intelligence-box {
-        backdrop-filter: blur(10px);
-        box-shadow: 0 18px 50px rgba(0, 0, 0, 0.32);
-      }
-
-      .transport-deck.disabled {
-        opacity: 0.58;
-      }
-
-      .library-box {
-        display: grid;
-        gap: 10px;
-        margin-top: 0;
-        padding: 16px;
-        border-radius: 18px;
-        background:
-          linear-gradient(180deg, rgba(60,255,20,0.05), rgba(255,255,255,0.02)),
-          rgba(0,0,0,0.2);
-        border: 1px solid rgba(60, 255, 20, 0.14);
-        min-width: 0;
-      }
-
-      .intelligence-box {
-        display: grid;
-        gap: 8px;
-        margin-top: 0;
-        padding: 14px;
-        border-radius: 18px;
-        background:
-          linear-gradient(180deg, rgba(114,182,255,0.12), rgba(255,255,255,0.03)),
-          rgba(0,0,0,0.2);
-        border: 1px solid rgba(114,182,255,0.18);
-      }
-
-      .intelligence-box small,
-      .intelligence-box p {
-        margin: 0;
-        color: var(--muted);
-      }
-
-      .intelligence-summary {
-        margin: 0;
-        max-height: 180px;
-        overflow: auto;
-        white-space: pre-wrap;
-        font: 0.8rem/1.45 "IBM Plex Mono", monospace;
-        color: #d7e7ff;
-      }
-
-      .library-head {
-        display: flex;
-        justify-content: space-between;
-        gap: 12px;
-        align-items: baseline;
-        min-width: 0;
-        flex-wrap: wrap;
-      }
-
-      .library-head small {
-        color: var(--muted);
-      }
-
-      .library-list {
-        display: grid;
-        gap: 8px;
-      }
-
-      .library-entry {
-        width: 100%;
-        text-align: left;
-        padding: 12px 14px;
-        border-radius: 16px;
-        background: rgba(8, 14, 24, 0.86);
-        border: 1px solid rgba(123, 255, 185, 0.14);
-        color: var(--text);
-        cursor: pointer;
-        min-width: 0;
-      }
-
-      .library-entry strong {
-        display: block;
-        margin-bottom: 4px;
-        font-size: 0.96rem;
-      }
-
-      .library-entry small {
-        display: block;
-        color: var(--muted);
-        overflow-wrap: anywhere;
-      }
-
-      .library-entry.active {
-        border-color: rgba(114, 182, 255, 0.4);
-        box-shadow: inset 0 0 0 1px rgba(114, 182, 255, 0.18);
-      }
-
-      .library-entry:hover {
-        border-color: rgba(123, 255, 185, 0.28);
-      }
-
-      .transport-head {
-        display: flex;
-        justify-content: space-between;
-        gap: 12px;
-        align-items: baseline;
-        margin-bottom: 12px;
-        min-width: 0;
-        flex-wrap: wrap;
-      }
-
-      .transport-head strong {
-        letter-spacing: 0.12em;
-        text-transform: uppercase;
-        font: 700 0.78rem/1.2 "IBM Plex Mono", monospace;
-      }
-
-      .transport-head small {
-        color: var(--muted);
-      }
-
-      .transport-buttons {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 8px;
-      }
-
-      .transport-btn {
-        padding: 12px 8px;
-        border: 1px solid rgba(60, 255, 20, 0.18);
-        border-radius: 14px;
-        background: rgba(60,255,20,0.06);
-        color: var(--text);
-        font: 700 0.76rem/1 "IBM Plex Mono", monospace;
-        text-transform: uppercase;
-        letter-spacing: 0.08em;
-        cursor: pointer;
-        min-width: 0;
-      }
-
-      .transport-btn:hover:not(:disabled) {
-        background: rgba(60,255,20,0.12);
-      }
-
-      .transport-btn:disabled {
-        opacity: 0.45;
-        cursor: not-allowed;
-      }
-
-      .knob-row {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-        gap: 14px;
-        margin-top: 14px;
-      }
-
-      .knob {
-        position: relative;
-        display: grid;
-        justify-items: center;
-        gap: 10px;
-        padding: 8px 6px 2px;
-        border-radius: 16px;
-        background: rgba(0,0,0,0.14);
-        min-width: 0;
-      }
-
-      .knob-input {
-        width: 100%;
-        margin: 0;
-        appearance: none;
-        background: transparent;
-        cursor: pointer;
-      }
-
-      .knob-input:disabled {
-        cursor: not-allowed;
-      }
-
-      .knob-input::-webkit-slider-runnable-track {
-        height: 8px;
-        border-radius: 999px;
-        background: linear-gradient(90deg, rgba(60,255,20,0.12), rgba(114,182,255,0.5));
-        border: 1px solid rgba(255,255,255,0.08);
-      }
-
-      .knob-input::-webkit-slider-thumb {
-        appearance: none;
-        width: 18px;
-        height: 18px;
-        margin-top: -6px;
-        border-radius: 50%;
-        border: 1px solid rgba(233,255,237,0.85);
-        background: radial-gradient(circle at 30% 30%, #fff, var(--green));
-        box-shadow: 0 0 12px rgba(60,255,20,0.35);
-      }
-
-      .knob-input::-moz-range-track {
-        height: 8px;
-        border-radius: 999px;
-        background: linear-gradient(90deg, rgba(60,255,20,0.12), rgba(114,182,255,0.5));
-        border: 1px solid rgba(255,255,255,0.08);
-      }
-
-      .knob-input::-moz-range-thumb {
-        width: 18px;
-        height: 18px;
-        border-radius: 50%;
-        border: 1px solid rgba(233,255,237,0.85);
-        background: radial-gradient(circle at 30% 30%, #fff, var(--green));
-        box-shadow: 0 0 12px rgba(60,255,20,0.35);
-      }
-
-      .knob-dial {
-        --angle: -135deg;
-        position: relative;
-        width: 78px;
-        height: 78px;
-        border-radius: 50%;
-        background:
-          radial-gradient(circle at 30% 28%, rgba(255,255,255,0.16), transparent 24%),
-          linear-gradient(145deg, rgba(255,255,255,0.08), rgba(0,0,0,0.36));
-        border: 1px solid rgba(255,255,255,0.08);
-        box-shadow:
-          inset 0 1px 1px rgba(255,255,255,0.08),
-          0 12px 24px rgba(0,0,0,0.28);
-      }
-
-      .knob-dial::after {
-        content: "";
-        position: absolute;
-        inset: 8px;
-        border-radius: 50%;
-        border: 1px solid rgba(60, 255, 20, 0.12);
-      }
-
-      .knob-indicator {
-        position: absolute;
-        left: 50%;
-        top: 50%;
-        width: 4px;
-        height: 28px;
-        margin-left: -2px;
-        margin-top: -29px;
-        border-radius: 999px;
-        background: linear-gradient(180deg, #eaffef, var(--green));
-        box-shadow: 0 0 12px rgba(60,255,20,0.5);
-        transform-origin: 50% calc(100% - 4px);
-        transform: rotate(var(--angle));
-      }
-
-      .knob-label {
-        color: var(--muted);
-        font: 700 0.72rem/1.2 "IBM Plex Mono", monospace;
-        text-transform: uppercase;
-        letter-spacing: 0.12em;
-      }
-
-      .knob strong {
-        font: 700 0.92rem/1.2 "IBM Plex Mono", monospace;
-      }
-
-      .metrics {
-        display: grid;
-        gap: 12px;
-        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-        margin: 0;
-      }
-
-      .metric {
-        padding: 14px;
-        min-width: 0;
-      }
-
-      .metrics .panel {
-        background: rgba(8, 14, 24, 0.8);
-        backdrop-filter: none;
-        box-shadow: none;
-      }
-
-      .metric .label {
-        display: block;
-        color: var(--muted);
-        font: 700 0.72rem/1.2 "IBM Plex Mono", monospace;
-        text-transform: uppercase;
-        letter-spacing: 0.14em;
-      }
-
-      .metric .value {
-        display: block;
-        margin-top: 10px;
-        font-size: 2rem;
-        font-weight: 700;
-      }
-
-      .metric .hint {
-        display: block;
-        margin-top: 8px;
-        color: var(--muted);
-        font-size: 0.9rem;
-      }
-
-      .layout {
-        display: grid;
-        gap: 16px;
-        grid-template-columns: 1.2fr 0.8fr;
-        align-items: start;
-      }
-
-      .stack {
-        display: grid;
-        gap: 16px;
-        min-width: 0;
-      }
-
-      .section {
-        padding: 20px;
-        min-width: 0;
-      }
-
-      h2 {
-        margin: 0 0 14px;
-        font-size: 1.15rem;
-      }
-
-      .diagram-shell {
-        border-radius: 18px;
-        background:
-          linear-gradient(180deg, rgba(60,255,20,0.04), rgba(60,255,20,0.01)),
-          rgba(0,0,0,0.3);
-        border: 1px solid rgba(60, 255, 20, 0.12);
-        overflow: hidden;
-      }
-
-      .diagram-shell svg {
-        display: block;
-        width: 100%;
-        height: auto;
-      }
-
-      .code-rain {
-        height: 240px;
-        border-radius: 18px;
-        background:
-          linear-gradient(180deg, rgba(60,255,20,0.04), rgba(60,255,20,0.01)),
-          rgba(0,0,0,0.36);
-        border: 1px solid rgba(60, 255, 20, 0.12);
-        overflow: hidden;
-        padding: 12px 14px;
-        font: 0.88rem/1.18 "IBM Plex Mono", monospace;
-      }
-
-      .rain-line {
-        white-space: nowrap;
-        text-shadow: 0 0 10px rgba(60,255,20,0.45);
-        animation: fadein 220ms ease;
-      }
-
-      .rain-line.open_at { color: #7bffb9; }
-      .rain-line.execve { color: var(--amber); }
-      .rain-line.connect { color: var(--blue); }
-      .rain-line.write { color: #9dff6d; }
-      .rain-line.aggregate { color: #ff8ca1; }
-
-      .connection-state.is-connected {
-        color: var(--green);
-      }
-
-      .connection-state.is-reconnecting {
-        color: var(--amber);
-      }
-
-      .connection-state.is-disconnected {
-        color: var(--red);
-      }
-
-      .list {
-        display: grid;
-        gap: 10px;
-      }
-
-      .row {
-        display: grid;
-        grid-template-columns: auto minmax(0, 1fr) auto;
-        gap: 12px;
-        align-items: center;
-        padding: 12px 14px;
-        border-radius: 14px;
-        background: rgba(60,255,20,0.05);
-        border: 1px solid rgba(60,255,20,0.1);
-        font-size: 0.94rem;
-        min-width: 0;
-      }
-
-      .pill {
-        padding: 7px 10px;
-        border-radius: 999px;
-        font: 700 0.72rem/1 "IBM Plex Mono", monospace;
-        text-transform: uppercase;
-      }
-
-      .pill.open_at { background: rgba(123,255,185,0.12); color: #7bffb9; }
-      .pill.execve { background: rgba(255,216,77,0.14); color: var(--amber); }
-      .pill.connect { background: rgba(114,182,255,0.14); color: var(--blue); }
-      .pill.write { background: rgba(255,95,122,0.14); color: var(--red); }
-      .pill.file { background: rgba(60,255,20,0.14); color: var(--green); }
-
-      .row strong,
-      .row code {
-        display: block;
-        min-width: 0;
-      }
-
-      .row small {
-        color: var(--muted);
-      }
-
-      #open-failures .open-failure-detail {
-        min-width: 0;
-        overflow-wrap: anywhere;
-      }
-
-      .row code,
-      .bar-label span,
-      .library-entry strong {
-        overflow-wrap: anywhere;
-      }
-
-      .bar-list {
-        display: grid;
-        gap: 12px;
-      }
-
-      .bar-row {
-        display: grid;
-        gap: 8px;
-      }
-
-      .bar-label {
-        display: flex;
-        justify-content: space-between;
-        gap: 10px;
-        font: 700 0.82rem/1.2 "IBM Plex Mono", monospace;
-        min-width: 0;
-        flex-wrap: wrap;
-      }
-
-      .bar {
-        height: 12px;
-        border-radius: 999px;
-        overflow: hidden;
-        background: rgba(255,255,255,0.06);
-      }
-
-      .bar-fill {
-        height: 100%;
-        border-radius: 999px;
-        background: linear-gradient(90deg, rgba(60,255,20,0.45), rgba(114,182,255,0.95));
-      }
-
-      pre {
-        margin: 0;
-        max-height: 160px;
-        overflow: auto;
-        padding: 14px;
-        border-radius: 16px;
-        background: rgba(0,0,0,0.42);
-        border: 1px solid rgba(60,255,20,0.12);
-        color: #d8ffe0;
-        font: 0.82rem/1.45 "IBM Plex Mono", monospace;
-        white-space: pre-wrap;
-        word-break: break-word;
-      }
-
-      #recent-events {
-        max-height: 980px;
-        overflow: auto;
-        padding-right: 4px;
-      }
-
-      #file-list,
-      #write-list {
-        max-height: 360px;
-        overflow: auto;
-        padding-right: 4px;
-      }
-
-      @keyframes fadein {
-        from { opacity: 0; transform: translateY(-3px); }
-        to { opacity: 1; transform: translateY(0); }
-      }
-
-      @media (max-width: 1120px) {
-        .hero, .layout {
-          grid-template-columns: 1fr;
-        }
-
-        .status-box {
-          position: static;
-        }
-      }
-
-      @media (max-width: 720px) {
-        main {
-          padding: 12px 12px 24px;
-        }
-
-        .hero-copy,
-        .status-box,
-        .section {
-          padding: 16px;
-        }
-
-        .panel {
-          border-radius: 18px;
-        }
-
-        h1 {
-          font-size: clamp(2.2rem, 11vw, 3.4rem);
-        }
-
-        .transport-buttons {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-
-        .knob-row {
-          grid-template-columns: 1fr;
-        }
-
-        .row {
-          grid-template-columns: 1fr;
-          gap: 6px;
-          align-items: start;
-        }
-
-        .status-meta {
-          grid-template-columns: 1fr;
-        }
-
-        .transport-head,
-        .library-head {
-          align-items: start;
-        }
-      }
-    </style>
-  </head>
-  <body>
-    <canvas id="matrix"></canvas>
-    <main>
-      <section class="hero">
-        <div class="panel hero-copy">
-          <p class="eyebrow" id="source-label">eBPF trace viewer</p>
-          <h1>Session control room.</h1>
-          <p class="lede">
-            Keep the traced workload, its inputs, and its output artifacts on screen. Wrapper and
-            container chatter stay in the background until you need them.
-          </p>
-          <div class="brand-banner">
-            <div class="brand-card">
-              <small>product</small>
-              <strong id="product-name">ebpf-tracker</strong>
-              <p id="product-tagline">Trace the full command session, then replay it.</p>
-            </div>
-            <div class="brand-card" id="sponsor-box" hidden>
-              <small>presented by</small>
-              <strong id="sponsor-name">ebpf-tracker</strong>
-              <p id="sponsor-message"></p>
-              <a id="sponsor-link" href="#" target="_blank" rel="noreferrer" hidden>project link</a>
-            </div>
-          </div>
-          <div class="story-rail">
-            <div class="story-card">
-              <small>workload</small>
-              <strong id="story-workload">waiting for app</strong>
-              <p id="story-workload-detail">No focused process yet.</p>
-            </div>
-            <div class="story-card">
-              <small>signal</small>
-              <strong id="story-signal">No app-level signal yet</strong>
-              <p id="story-signal-detail">Interesting files, connects, and writes land here first.</p>
-              <a id="story-failure-link" href="#failed-file-opens" hidden>Inspect failed file opens</a>
-            </div>
-            <div class="story-card">
-              <small>outcome</small>
-              <strong id="story-outcome">Waiting for result</strong>
-              <p id="story-outcome-detail">Artifacts and write volume show up here.</p>
-            </div>
-          </div>
-          <section class="metrics">
-            <article class="panel metric"><span class="label">open_at</span><span class="value" id="metric-open">0</span><span class="hint">file access</span></article>
-            <article class="panel metric"><span class="label">execve</span><span class="value" id="metric-exec">0</span><span class="hint">process boundaries</span></article>
-            <article class="panel metric"><span class="label">connect</span><span class="value" id="metric-connect">0</span><span class="hint">network activity</span></article>
-            <article class="panel metric"><span class="label">write</span><span class="value" id="metric-write">0</span><span class="hint">output churn</span></article>
-            <article class="panel metric"><span class="label">bytes</span><span class="value" id="metric-bytes">0 B</span><span class="hint">write volume</span></article>
-          </section>
-        </div>
-        <aside class="panel status-box">
-          <div class="status-chip" id="status-chip" role="status" aria-live="polite">connecting</div>
-          <div class="status-meta">
-            <div class="status-field"><strong>mode</strong><small id="mode-box" aria-live="polite">live</small></div>
-            <div class="status-field"><strong>focus</strong><small id="focus-box" aria-live="polite">auto</small></div>
-            <div class="status-field"><strong>progress</strong><small id="progress-box" aria-live="polite">0 / 0</small></div>
-            <div class="status-field"><strong>connection</strong><small id="connection-box" class="connection-state" aria-live="polite">connecting</small></div>
-            <div class="status-field wide"><strong>viewer</strong><small id="viewer-url" aria-live="polite">waiting for server</small></div>
-          </div>
-          <div class="status-detail">
-            <strong>command</strong>
-            <pre id="command-box">starting...</pre>
-          </div>
-        </aside>
-      </section>
-
-      <section class="layout">
-        <div class="stack">
-          <section class="panel section">
-            <h2>Trace Waterfall</h2>
-            <div class="diagram-shell" id="trace-waterfall"></div>
-          </section>
-          <section class="panel section">
-            <h2 id="failed-file-opens" tabindex="-1">Failed File Opens</h2>
-            <p id="open-outcome-summary" aria-live="polite">No file opens observed.</p>
-            <p>Latest 32 failures across captured processes at this replay position. A failed open can be normal application behavior; these events are not attributed to an HTTP request.</p>
-            <div class="list" id="open-failures"></div>
-          </section>
-          <section class="panel section">
-            <h2>Recent Events</h2>
-            <div class="list" id="recent-events"></div>
-          </section>
-          <section class="panel section">
-            <h2>Signal Feed</h2>
-            <div class="code-rain" id="code-rain"></div>
-          </section>
-        </div>
-        <div class="stack">
-          <section class="panel section">
-            <h2>Session Map</h2>
-            <div class="diagram-shell" id="trace-map"></div>
-          </section>
-          <section class="transport-deck" id="transport-deck">
-            <div class="transport-head">
-              <strong>Replay Deck</strong>
-              <small id="transport-note" aria-live="polite">live stream, controls bypassed</small>
-            </div>
-            <div class="transport-buttons">
-              <button class="transport-btn" id="restart-btn" type="button">restart</button>
-              <button class="transport-btn" id="backward-btn" type="button">back</button>
-              <button class="transport-btn" id="play-btn" type="button">play</button>
-              <button class="transport-btn" id="pause-btn" type="button">pause</button>
-              <button class="transport-btn" id="step-btn" type="button">step</button>
-              <button class="transport-btn" id="forward-btn" type="button">ffwd</button>
-            </div>
-            <div class="knob-row">
-              <label class="knob" id="speed-knob-wrap">
-                <input class="knob-input" id="speed-knob" type="range" min="0.25" max="8" step="0.25" value="1">
-                <span class="knob-dial"><span class="knob-indicator"></span></span>
-                <span class="knob-label">tempo</span>
-                <strong id="speed-readout">1.00x</strong>
-              </label>
-              <label class="knob" id="jump-knob-wrap">
-                <input class="knob-input" id="jump-knob" type="range" min="1" max="24" step="1" value="8">
-                <span class="knob-dial"><span class="knob-indicator"></span></span>
-                <span class="knob-label">jump</span>
-                <strong id="jump-readout">8 ev</strong>
-              </label>
-            </div>
-          </section>
-          <section class="intelligence-box" id="intelligence-box" hidden>
-            <div class="library-head">
-              <strong>Intelligence</strong>
-              <small id="intelligence-phase">idle</small>
-            </div>
-            <small id="intelligence-detail">dataset worker idle</small>
-            <small id="intelligence-paths"></small>
-            <pre class="intelligence-summary" id="intelligence-summary"></pre>
-          </section>
-          <section class="panel section">
-            <h2>Processes</h2>
-            <div class="bar-list" id="process-bars"></div>
-          </section>
-          <section class="panel section">
-            <h2>Interesting Files</h2>
-            <div class="list" id="file-list"></div>
-          </section>
-          <section class="panel section">
-            <h2>Largest Writes</h2>
-            <div class="list" id="write-list"></div>
-          </section>
-          <section class="library-box">
-            <div class="library-head">
-              <strong>Replay Library</strong>
-              <small>Bundled fixtures plus repo logs</small>
-            </div>
-            <div class="library-list" id="library-list"></div>
-          </section>
-          <section class="panel section">
-            <h2>Tracer Stderr</h2>
-            <pre id="stderr-box"></pre>
-          </section>
-        </div>
-      </section>
-    </main>
-    <script>
-      const eventSource = new EventSource("/events");
-      const state = {
-        recentRain: [],
-        stderr: [],
-        connection: {
-          status: "connecting",
-          detail: "waiting for viewer stream"
-        }
-      };
-      const reducedMotionQuery = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
-      let reduceMotion = Boolean(reducedMotionQuery && reducedMotionQuery.matches);
-
-      const els = {
-        sourceLabel: document.getElementById("source-label"),
-        codeRain: document.getElementById("code-rain"),
-        traceWaterfall: document.getElementById("trace-waterfall"),
-        traceMap: document.getElementById("trace-map"),
-        recentEvents: document.getElementById("recent-events"),
-        openFailures: document.getElementById("open-failures"),
-        openOutcomeSummary: document.getElementById("open-outcome-summary"),
-        processBars: document.getElementById("process-bars"),
-        fileList: document.getElementById("file-list"),
-        writeList: document.getElementById("write-list"),
-        stderrBox: document.getElementById("stderr-box"),
-        commandBox: document.getElementById("command-box"),
-        viewerUrl: document.getElementById("viewer-url"),
-        connectionBox: document.getElementById("connection-box"),
-        intelligenceBox: document.getElementById("intelligence-box"),
-        intelligencePhase: document.getElementById("intelligence-phase"),
-        intelligenceDetail: document.getElementById("intelligence-detail"),
-        intelligencePaths: document.getElementById("intelligence-paths"),
-        intelligenceSummary: document.getElementById("intelligence-summary"),
-        productName: document.getElementById("product-name"),
-        productTagline: document.getElementById("product-tagline"),
-        sponsorBox: document.getElementById("sponsor-box"),
-        sponsorName: document.getElementById("sponsor-name"),
-        sponsorMessage: document.getElementById("sponsor-message"),
-        sponsorLink: document.getElementById("sponsor-link"),
-        storyWorkload: document.getElementById("story-workload"),
-        storyWorkloadDetail: document.getElementById("story-workload-detail"),
-        storySignal: document.getElementById("story-signal"),
-        storySignalDetail: document.getElementById("story-signal-detail"),
-        storyFailureLink: document.getElementById("story-failure-link"),
-        storyOutcome: document.getElementById("story-outcome"),
-        storyOutcomeDetail: document.getElementById("story-outcome-detail"),
-        libraryList: document.getElementById("library-list"),
-        transportDeck: document.getElementById("transport-deck"),
-        transportNote: document.getElementById("transport-note"),
-        restartBtn: document.getElementById("restart-btn"),
-        backwardBtn: document.getElementById("backward-btn"),
-        playBtn: document.getElementById("play-btn"),
-        pauseBtn: document.getElementById("pause-btn"),
-        stepBtn: document.getElementById("step-btn"),
-        forwardBtn: document.getElementById("forward-btn"),
-        speedKnobWrap: document.getElementById("speed-knob-wrap"),
-        speedKnob: document.getElementById("speed-knob"),
-        speedReadout: document.getElementById("speed-readout"),
-        jumpKnobWrap: document.getElementById("jump-knob-wrap"),
-        jumpKnob: document.getElementById("jump-knob"),
-        jumpReadout: document.getElementById("jump-readout"),
-        modeBox: document.getElementById("mode-box"),
-        focusBox: document.getElementById("focus-box"),
-        progressBox: document.getElementById("progress-box"),
-        statusChip: document.getElementById("status-chip"),
-        open: document.getElementById("metric-open"),
-        exec: document.getElementById("metric-exec"),
-        connect: document.getElementById("metric-connect"),
-        write: document.getElementById("metric-write"),
-        bytes: document.getElementById("metric-bytes")
-      };
-
-      eventSource.addEventListener("snapshot", (message) => {
-        const snapshot = JSON.parse(message.data);
-        renderSnapshot(snapshot);
-      });
-
-      eventSource.addEventListener("open", () => {
-        setConnectionState("connected", "event stream live");
-      });
-
-      eventSource.addEventListener("error", () => {
-        const status = eventSource.readyState === EventSource.CLOSED ? "disconnected" : "reconnecting";
-        const detail = status === "disconnected"
-          ? "viewer stream unavailable"
-          : "waiting for reconnect";
-        setConnectionState(status, detail);
-      });
-
-      eventSource.addEventListener("event", (message) => {
-        const event = JSON.parse(message.data);
-        addRainLine(event);
-      });
-
-      eventSource.addEventListener("stderr", (message) => {
-        const payload = JSON.parse(message.data);
-        state.stderr.push(payload.text);
-        state.stderr = state.stderr.slice(-40);
-        els.stderrBox.textContent = state.stderr.join("");
-      });
-
-      eventSource.addEventListener("status", (message) => {
-        const payload = JSON.parse(message.data);
-        els.statusChip.textContent = payload.status;
-        if (payload.command) {
-          els.commandBox.textContent = payload.command.join(" ");
-        }
-        if (payload.mode) {
-          showSourceMode(payload.mode);
-        }
-        if (payload.progress) {
-          els.progressBox.textContent = payload.progress.emitted + " / " + payload.progress.total;
-        }
-        if (payload.replay) {
-          applyReplayState(payload.replay, payload.progress || null);
-        }
-        if (payload.url) {
-          els.viewerUrl.textContent = payload.url;
-        }
-      });
-
-      setConnectionState("connecting", "waiting for viewer stream");
-
-      els.restartBtn.addEventListener("click", () => sendControl("restart"));
-      els.backwardBtn.addEventListener("click", () =>
-        sendControl("backward", { count: Number(els.jumpKnob.value) })
-      );
-      els.playBtn.addEventListener("click", () => sendControl("play"));
-      els.pauseBtn.addEventListener("click", () => sendControl("pause"));
-      els.stepBtn.addEventListener("click", () => sendControl("step"));
-      els.forwardBtn.addEventListener("click", () =>
-        sendControl("forward", { count: Number(els.jumpKnob.value) })
-      );
-      els.speedKnob.addEventListener("input", () => {
-        const value = Number(els.speedKnob.value);
-        updateKnob(els.speedKnobWrap, value, 0.25, 8, (current) => current.toFixed(2) + "x", els.speedReadout);
-      });
-      els.speedKnob.addEventListener("change", () =>
-        sendControl("set_speed", { value: Number(els.speedKnob.value) })
-      );
-      els.jumpKnob.addEventListener("input", () => {
-        const value = Number(els.jumpKnob.value);
-        updateKnob(els.jumpKnobWrap, value, 1, 24, (current) => current + " ev", els.jumpReadout);
-      });
-      els.jumpKnob.addEventListener("change", () =>
-        sendControl("set_step_size", { value: Number(els.jumpKnob.value) })
-      );
-      els.libraryList.addEventListener("click", (event) => {
-        const button = event.target.closest("[data-library-id]");
-        if (!button) {
-          return;
-        }
-        sendControl("load_library_entry", { id: button.getAttribute("data-library-id") });
-      });
-
-      function renderSnapshot(snapshot) {
-        applyBranding(snapshot.branding);
-        const focusedSnapshot = buildFocusedSnapshot(snapshot);
-        const displayEvents = focusedSnapshot.recentEvents || [];
-        const primary = focusedSnapshot.primaryProcess || "app";
-        renderLibrary(snapshot.library || [], snapshot.activeLibraryId || null);
-        if (snapshot.command?.length) {
-          els.commandBox.textContent = snapshot.command.join(" ");
-        }
-        if (snapshot.url) {
-          els.viewerUrl.textContent = snapshot.url;
-        }
-        if (snapshot.status) {
-          els.statusChip.textContent = snapshot.status;
-        }
-        renderIntelligence(snapshot.intelligence || null);
-        if (snapshot.mode) {
-          showSourceMode(snapshot.mode);
-        }
-        els.focusBox.textContent = primary;
-        if (snapshot.progress) {
-          els.progressBox.textContent = snapshot.progress.emitted + " / " + snapshot.progress.total;
-        }
-        applyReplayState(snapshot.replay || { supported: false }, snapshot.progress || null);
-        els.open.textContent = formatNumber(snapshot.counters.open_at);
-        els.exec.textContent = formatNumber(snapshot.counters.execve);
-        els.connect.textContent = formatNumber(snapshot.counters.connect);
-        els.write.textContent = formatNumber(snapshot.counters.write);
-        els.bytes.textContent = formatBytes(snapshot.counters.bytes);
-        const openOutcomes = snapshot.openOutcomes || { succeeded: 0, failed: 0, unknown: snapshot.counters.open_at };
-        els.openOutcomeSummary.textContent = formatNumber(openOutcomes.failed) + " failed · " +
-          formatNumber(openOutcomes.succeeded) + " succeeded · " + formatNumber(openOutcomes.unknown) + " outcome unknown";
-        setMarkup(els.openFailures, (snapshot.recentOpenFailures || []).length
-          ? snapshot.recentOpenFailures.map((event) => {
-              return '<div class="row">' +
-                '<span class="pill open_at">failed</span>' +
-                '<div class="open-failure-detail"><code>' + escapeHtml(String(event.file || "unknown")) + '</code><small>' +
-                escapeHtml(event.open_outcome.label) + '<br>' +
-                escapeHtml(String(event.comm || "unknown")) + ' pid ' + escapeHtml(String(event.pid ?? "?")) +
-                '</small></div><small>return ' + escapeHtml(String(event.return_value)) + '</small></div>';
-            }).join("")
-          : '<p>No failed file opens observed. Opens with unknown outcomes are not counted as successful.</p>');
-        applyHeroStory(focusedSnapshot);
-        setMarkup(els.traceWaterfall, renderWaterfall(displayEvents));
-        setMarkup(els.traceMap, renderTraceMap(focusedSnapshot));
-        if (snapshot.mode === "replay") {
-          state.recentRain = displayEvents.slice(0, 18);
-          addRainFrame();
-        } else if (!snapshot.recentEvents?.length) {
-          state.recentRain = [];
-          addRainFrame();
-        } else if (!state.recentRain.length && snapshot.recentEvents?.length) {
-          state.recentRain = snapshot.recentEvents.slice(0, 18);
-          addRainFrame();
-        }
-
-        setMarkup(els.recentEvents, displayEvents.map((event) => {
-          return '<div class="row">' +
-            '<span class="pill ' + escapeClass(event.kind || "other") + '">' + escapeHtml(event.kind || "other") + '</span>' +
-            '<div><strong>' + escapeHtml(event.text) + '</strong><small>' +
-            escapeHtml(event.comm || "unknown") + ' pid ' + escapeHtml(String(event.pid || "?")) +
-            '</small></div>' +
-            '<small>+' + formatMs(event.since_start_ms || 0) + '</small>' +
-          '</div>';
-        }).join(""));
-
-        const maxProcess = focusedSnapshot.topProcesses[0]?.count || 1;
-        setMarkup(els.processBars, focusedSnapshot.topProcesses.map((entry) => {
-          const width = (entry.count / maxProcess) * 100;
-          return '<div class="bar-row">' +
-            '<div class="bar-label"><span>' + escapeHtml(entry.comm) + '</span><span>' + formatNumber(entry.count) + '</span></div>' +
-            '<div class="bar"><div class="bar-fill" style="width:' + width.toFixed(2) + '%"></div></div>' +
-          '</div>';
-        }).join(""));
-
-        setMarkup(els.fileList, focusedSnapshot.topFiles.length
-          ? focusedSnapshot.topFiles.map((entry) => {
-              return '<div class="row">' +
-                '<span class="pill file">file</span>' +
-                '<div><code>' + escapeHtml(entry.file) + '</code><small>' + formatNumber(entry.count) + ' open attempts</small></div>' +
-                '<small></small>' +
-              '</div>';
-            }).join("")
-          : '<div class="row"><span class="pill file">file</span><div><strong>No app-level files yet.</strong></div><small></small></div>');
-
-        setMarkup(els.writeList, focusedSnapshot.writes.length
-          ? focusedSnapshot.writes.map((entry) => {
-              return '<div class="row">' +
-                '<span class="pill write">write</span>' +
-                '<div><strong>' + escapeHtml(entry.comm) + '</strong><small>' + formatBytes(entry.bytes) + '</small></div>' +
-                '<small>' + new Date(entry.timestamp_unix_ms).toLocaleTimeString() + '</small>' +
-              '</div>';
-            }).join("")
-          : '<div class="row"><span class="pill write">write</span><div><strong>No app-level writes yet.</strong></div><small></small></div>');
-      }
-
-      function applyBranding(branding) {
-        const productName = branding?.product_name || "ebpf-tracker";
-        const productTagline = branding?.product_tagline || "Trace the full command session, then replay it.";
-        const sponsorName = branding?.sponsor_name || "";
-        const sponsorMessage = branding?.sponsor_message || "";
-        const sponsorUrl = branding?.sponsor_url || "";
-
-        els.productName.textContent = productName;
-        els.productTagline.textContent = productTagline;
-
-        if (sponsorName || sponsorMessage || sponsorUrl) {
-          els.sponsorBox.hidden = false;
-          els.sponsorName.textContent = sponsorName || productName;
-          els.sponsorMessage.textContent = sponsorMessage || "Replayable syscall demos for Rust and Node.";
-          if (sponsorUrl) {
-            els.sponsorLink.hidden = false;
-            els.sponsorLink.href = sponsorUrl;
-          } else {
-            els.sponsorLink.hidden = true;
-            els.sponsorLink.removeAttribute("href");
-          }
-        } else {
-          els.sponsorBox.hidden = true;
-          els.sponsorMessage.textContent = "";
-          els.sponsorLink.hidden = true;
-          els.sponsorLink.removeAttribute("href");
-        }
-      }
-
-      function renderIntelligence(intelligence) {
-        if (!intelligence) {
-          els.intelligenceBox.hidden = true;
-          els.intelligenceSummary.textContent = "";
-          els.intelligencePaths.textContent = "";
-          return;
-        }
-
-        els.intelligenceBox.hidden = false;
-        els.intelligencePhase.textContent = intelligence.phase || "idle";
-
-        const details = [];
-        if (intelligence.message) {
-          details.push(intelligence.message);
-        }
-        if (Number.isFinite(Number(intelligence.buffered_records))) {
-          details.push(formatNumber(Number(intelligence.buffered_records)) + " buffered");
-        }
-        if (intelligence.run_id) {
-          details.push(intelligence.run_id);
-        }
-        els.intelligenceDetail.textContent = details.join(" · ");
-
-        const paths = [];
-        if (intelligence.dataset_dir) {
-          paths.push(intelligence.dataset_dir);
-        }
-        if (intelligence.analysis_markdown) {
-          paths.push("markdown ready");
-        }
-        if (intelligence.analysis_json) {
-          paths.push("json ready");
-        }
-        if (intelligence.error) {
-          paths.push("error");
-        }
-        els.intelligencePaths.textContent = paths.join(" · ");
-        els.intelligenceSummary.textContent =
-          intelligence.summary_excerpt || intelligence.error || "";
-      }
-
-      function setConnectionState(status, detail) {
-        state.connection.status = status;
-        state.connection.detail = detail;
-        els.connectionBox.classList.toggle("is-connected", status === "connected");
-        els.connectionBox.classList.toggle("is-reconnecting", status === "reconnecting");
-        els.connectionBox.classList.toggle("is-disconnected", status === "disconnected");
-        els.statusChip.classList.toggle("is-warning", status === "reconnecting");
-        els.statusChip.classList.toggle("is-error", status === "disconnected");
-        els.connectionBox.textContent = detail ? status + " · " + detail : status;
-      }
-
-      function renderLibrary(entries, activeLibraryId) {
-        if (!entries.length) {
-          setMarkup(els.libraryList, '<div class="library-entry"><strong>No replay demos found yet.</strong><small>Run a demo with logging or use the bundled fixtures.</small></div>');
-          return;
-        }
-
-        setMarkup(els.libraryList, entries.map((entry) => {
-          const active = entry.id === activeLibraryId ? " active" : "";
-          return '<button class="library-entry' + active + '" type="button" data-library-id="' + escapeHtml(entry.id) + '">' +
-            '<strong>' + escapeHtml(entry.title) + '</strong>' +
-            '<small>' + escapeHtml(entry.detail) + '</small>' +
-          '</button>';
-        }).join(""));
-      }
-
-      function addRainLine(event) {
-        state.recentRain.unshift(event);
-        state.recentRain = state.recentRain.slice(0, 24);
-        addRainFrame();
-      }
-
-      function addRainFrame() {
-        setMarkup(els.codeRain, state.recentRain.map((entry) => {
-          return '<div class="rain-line ' + escapeClass(entry.kind || "other") + '">' +
-            escapeHtml(entry.glyph || "?") + ' ' +
-            escapeHtml(new Date(entry.timestamp_unix_ms || Date.now()).toISOString()) +
-            ' :: ' + escapeHtml(entry.text || "") +
-          '</div>';
-        }).join(""));
-      }
-
-      function buildFocusedSnapshot(snapshot) {
-        const primary = pickPrimaryProcess(snapshot);
-        const recentEvents = selectDisplayEvents(snapshot.recentEvents || [], primary).slice(0, 18);
-        const topProcesses = selectProcessEntries(snapshot.topProcesses || [], primary);
-        const topFiles = selectFileEntries(snapshot.topFiles || []);
-        const writes = selectWriteEntries(snapshot.writes || [], primary);
-        return {
-          ...snapshot,
-          primaryProcess: primary,
-          recentEvents,
-          topProcesses,
-          topFiles,
-          writes
-        };
-      }
-
-      function selectDisplayEvents(events, primary) {
-        const filtered = events.filter((event) => isRelevantEvent(event, primary));
-        return filtered.length ? filtered : events.filter((event) => !isInfraProcess(event.comm || ""));
-      }
-
-      function isRelevantEvent(event, primary) {
-        if (!event) {
-          return false;
-        }
-        if ((event.comm || "") === primary) {
-          return true;
-        }
-        if (event.kind === "open_at") {
-          return isInterestingPath(event.file || "") && !isInfraPath(event.file || "");
-        }
-        if (event.kind === "connect" || event.kind === "write") {
-          return !isInfraProcess(event.comm || "");
-        }
-        if (event.kind === "execve") {
-          return !isInfraProcess(event.comm || "");
-        }
-        return true;
-      }
-
-      function selectProcessEntries(processes, primary) {
-        const ranked = (processes || [])
-          .map((entry) => ({
-            ...entry,
-            rank: processRank(entry, primary)
-          }))
-          .filter((entry) => entry.rank > -1000)
-          .sort((left, right) => right.rank - left.rank || right.count - left.count)
-          .slice(0, 6)
-          .map(({ rank, ...entry }) => entry);
-
-        return ranked.length ? ranked : (processes || []).slice(0, 6);
-      }
-
-      function processRank(entry, primary) {
-        let rank = Number(entry.count || 0);
-        if (entry.comm === primary) {
-          rank += 10000;
-        }
-        if (isInfraProcess(entry.comm)) {
-          rank -= 2000;
-        }
-        return rank;
-      }
-
-      function selectFileEntries(files) {
-        const ranked = (files || [])
-          .filter((entry) => !isInfraPath(entry.file || ""))
-          .map((entry) => ({
-            ...entry,
-            role: classifySessionFile(entry.file),
-            rank: fileRank(entry.file, entry.count)
-          }))
-          .sort((left, right) => right.rank - left.rank || right.count - left.count)
-          .slice(0, 8)
-          .map(({ role, rank, ...entry }) => entry);
-
-        return ranked.length ? ranked : [];
-      }
-
-      function fileRank(file, count) {
-        const role = classifySessionFile(file);
-        if (role === "artifact") return 300 + Number(count || 0);
-        if (role === "template") return 240 + Number(count || 0);
-        if (role === "input") return 200 + Number(count || 0);
-        return Number(count || 0);
-      }
-
-      function selectWriteEntries(writes, primary) {
-        const ranked = (writes || [])
-          .filter((entry) => entry.comm === primary || !isInfraProcess(entry.comm || ""))
-          .sort((left, right) => Number(right.bytes || 0) - Number(left.bytes || 0))
-          .slice(0, 8);
-
-        return ranked.length ? ranked : (writes || []).slice(0, 8);
-      }
-
-      function showSourceMode(mode) {
-        els.modeBox.textContent = mode;
-        els.sourceLabel.textContent = mode === "replay" ? "Saved trace replay" : "Live eBPF stream";
-      }
-
-      function applyHeroStory(snapshot) {
-        const primary = snapshot.primaryProcess || "app";
-        const workloadLabel = snapshot.branding?.demo_name || primary;
-        const topInput = (snapshot.topFiles || []).find((entry) => {
-          const role = classifySessionFile(entry.file);
-          return role === "input" || role === "template";
-        });
-        const topArtifact = (snapshot.topFiles || []).find((entry) => classifySessionFile(entry.file) === "artifact");
-
-        els.storyWorkload.textContent = workloadLabel;
-        els.storyWorkloadDetail.textContent = primary === workloadLabel
-          ? "Focused on the traced app, not the wrapper stack."
-          : "Focused on " + primary + " inside the " + workloadLabel + " demo.";
-
-        const failures = snapshot.openOutcomes?.failed || 0;
-        els.storyFailureLink.hidden = failures === 0;
-        if (failures > 0) {
-          els.storySignal.textContent = formatNumber(failures) + (failures === 1 ? " failed file open" : " failed file opens");
-          els.storySignalDetail.textContent = "Failed open attempts across captured processes.";
-        } else if (topInput) {
-          els.storySignal.textContent = mapPathLabel(topInput.file);
-          els.storySignalDetail.textContent = classifySessionFile(topInput.file) === "template"
-            ? "Template and input open attempts are being surfaced ahead of runtime plumbing."
-            : "Primary input file is being treated as first-class signal.";
-        } else if ((snapshot.counters.connect || 0) > 0) {
-          els.storySignal.textContent = formatNumber(snapshot.counters.connect) + " connect";
-          els.storySignalDetail.textContent = "Network activity is present without drowning in container chatter.";
-        } else if (snapshot.counters.open_at > 0) {
-          const attempts = snapshot.counters.open_at;
-          els.storySignal.textContent = formatNumber(attempts) + (attempts === 1 ? " file open attempt" : " file open attempts");
-          els.storySignalDetail.textContent = "File open attempts across captured processes.";
-        } else {
-          els.storySignal.textContent = "App signal warming up";
-          els.storySignalDetail.textContent = "Interesting files, connects, and writes land here first.";
-        }
-
-        if (topArtifact) {
-          els.storyOutcome.textContent = mapPathLabel(topArtifact.file);
-          els.storyOutcomeDetail.textContent = "Open attempts on output paths are shown here; creation is not established.";
-        } else if ((snapshot.counters.write || 0) > 0) {
-          els.storyOutcome.textContent = formatBytes(snapshot.counters.bytes || 0);
-          els.storyOutcomeDetail.textContent = formatNumber(snapshot.counters.write || 0) + " focused writes from the session.";
-        } else {
-          els.storyOutcome.textContent = snapshot.status || "running";
-          els.storyOutcomeDetail.textContent = "Outcome cards fill in as the app produces output.";
-        }
-      }
-
-      function applyReplayState(replay, progress) {
-        const supported = Boolean(replay?.supported);
-        const paused = Boolean(replay?.paused);
-        const ended = Boolean(replay?.ended);
-        els.transportDeck.classList.toggle("disabled", !supported);
-        els.restartBtn.disabled = !supported;
-        els.backwardBtn.disabled = !supported;
-        els.playBtn.disabled = !supported || (!paused && !ended);
-        els.pauseBtn.disabled = !supported || paused || ended;
-        els.stepBtn.disabled = !supported;
-        els.forwardBtn.disabled = !supported;
-        els.speedKnob.disabled = !supported;
-        els.jumpKnob.disabled = !supported;
-
-        if (!supported) {
-          els.transportNote.textContent = "live stream, controls bypassed";
-        } else if (ended) {
-          els.transportNote.textContent = "replay ended, hit restart or play";
-        } else if (paused) {
-          const current = progress ? progress.emitted : 0;
-          const total = progress ? progress.total : 0;
-          els.transportNote.textContent = "paused at " + current + " / " + total;
-        } else {
-          els.transportNote.textContent = "rolling with producer controls armed";
-        }
-
-        const speed = Number(replay?.speed || els.speedKnob.value || 1);
-        const stepSize = Number(replay?.stepSize || els.jumpKnob.value || 8);
-        els.speedKnob.setAttribute("aria-valuetext", speed.toFixed(2) + "x");
-        els.jumpKnob.setAttribute("aria-valuetext", stepSize + " events");
-        els.speedKnob.value = String(speed);
-        els.jumpKnob.value = String(stepSize);
-        updateKnob(els.speedKnobWrap, speed, 0.25, 8, (current) => current.toFixed(2) + "x", els.speedReadout);
-        updateKnob(els.jumpKnobWrap, stepSize, 1, 24, (current) => current + " ev", els.jumpReadout);
-      }
-
-      async function sendControl(action, extra = {}) {
-        try {
-          const response = await fetch("/control", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ action, ...extra })
-          });
-          if (!response.ok) {
-            const payload = await response.json().catch(() => ({ message: response.statusText }));
-            els.transportNote.textContent = payload.message || "control request failed";
-          }
-        } catch (error) {
-          els.transportNote.textContent = error instanceof Error ? error.message : String(error);
-        }
-      }
-
-      function updateKnob(wrapper, value, min, max, formatValue, readout) {
-        const normalized = (Number(value) - min) / Math.max(max - min, 1);
-        const angle = -135 + normalized * 270;
-        wrapper.style.setProperty("--angle", angle.toFixed(1) + "deg");
-        const dial = wrapper.querySelector(".knob-dial");
-        if (dial) {
-          dial.style.setProperty("--angle", angle.toFixed(1) + "deg");
-        }
-        readout.textContent = formatValue(Number(value));
-      }
-
-      function renderWaterfall(events) {
-        const ordered = (events || []).slice().reverse();
-        if (!ordered.length) {
-          return '<svg viewBox="0 0 860 240" role="img" aria-label="Empty trace waterfall">' +
-            '<rect width="860" height="240" fill="rgba(0,0,0,0.18)"></rect>' +
-            '<text x="430" y="124" text-anchor="middle" fill="rgba(165,255,180,0.68)" font-size="18" font-family="IBM Plex Mono, monospace">Waiting for syscall events...</text>' +
-          '</svg>';
-        }
-
-        const lanes = [
-          { kind: "open_at", y: 54, color: "#7bffb9" },
-          { kind: "execve", y: 98, color: "#ffd84d" },
-          { kind: "connect", y: 142, color: "#72b6ff" },
-          { kind: "write", y: 186, color: "#ff5f7a" }
-        ];
-        const width = 860;
-        const height = 240;
-        const left = 92;
-        const right = 24;
-        const min = Math.min.apply(null, ordered.map((event) => Number(event.since_start_ms || 0)));
-        const max = Math.max.apply(null, ordered.map((event) => Number(event.since_start_ms || 0)));
-        const span = Math.max(max - min, 1);
-
-        const laneLines = lanes.map((lane) => {
-          return '<line x1="' + left + '" y1="' + lane.y + '" x2="' + (width - right) + '" y2="' + lane.y + '" stroke="rgba(255,255,255,0.08)" stroke-width="1"></line>' +
-            '<text x="20" y="' + (lane.y + 4) + '" fill="rgba(165,255,180,0.72)" font-size="12" font-family="IBM Plex Mono, monospace">' + lane.kind + '</text>';
-        }).join("");
-
-        const points = ordered.map((event) => {
-          const lane = lanes.find((candidate) => candidate.kind === event.kind) || { y: 210, color: "#dfffe1" };
-          const x = left + ((Number(event.since_start_ms || 0) - min) / span) * (width - left - right);
-          return {
-            x,
-            y: lane.y,
-            color: lane.color,
-            event
-          };
-        });
-
-        const path = points.map((point, index) => (index === 0 ? "M" : "L") + point.x.toFixed(1) + " " + point.y).join(" ");
-        const circles = points.map((point, index) => {
-          const radius = point.event.kind === "write" ? 6 : 5;
-          const label = index === points.length - 1
-            ? '<text x="' + Math.min(point.x + 10, width - 160) + '" y="' + (point.y - 12) + '" fill="' + point.color + '" font-size="11" font-family="IBM Plex Mono, monospace">' + escapeHtml(shortEventLabel(point.event)) + '</text>'
-            : '';
-          return '<circle cx="' + point.x.toFixed(1) + '" cy="' + point.y + '" r="' + radius + '" fill="' + point.color + '" stroke="rgba(4,8,15,0.9)" stroke-width="2"></circle>' + label;
-        }).join("");
-
-        return '<svg viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="Trace waterfall">' +
-          '<rect width="' + width + '" height="' + height + '" fill="rgba(0,0,0,0.14)"></rect>' +
-          laneLines +
-          '<path d="' + path + '" fill="none" stroke="rgba(223,255,225,0.26)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></path>' +
-          circles +
-          '<text x="' + left + '" y="24" fill="rgba(165,255,180,0.68)" font-size="12" font-family="IBM Plex Mono, monospace">start +' + formatMs(min) + '</text>' +
-          '<text x="' + (width - right) + '" y="24" text-anchor="end" fill="rgba(165,255,180,0.68)" font-size="12" font-family="IBM Plex Mono, monospace">latest +' + formatMs(max) + '</text>' +
-        '</svg>';
-      }
-
-      function renderTraceMap(snapshot) {
-        const primary = snapshot.primaryProcess || pickPrimaryProcess(snapshot);
-        const width = 860;
-        const height = 430;
-        const shellX = 20;
-        const shellY = 18;
-        const shellWidth = 820;
-        const shellHeight = 394;
-        const centerX = 430;
-        const centerY = 176;
-        const centerWidth = 216;
-        const centerHeight = 136;
-        const leftX = 232;
-        const rightX = 628;
-        const inputs = buildSessionInputNodes(snapshot).slice(0, 4);
-        const outputs = buildSessionOutputNodes(snapshot, primary).slice(0, 4);
-        const journey = buildSessionJourney(snapshot, primary).slice(0, 4);
-        const centerStats = summarizePrimaryStats(snapshot, primary);
-
-        if (!inputs.length && !outputs.length && !journey.length) {
-          return '<svg viewBox="0 0 860 430" role="img" aria-label="Empty session map">' +
-            '<rect width="860" height="430" fill="rgba(0,0,0,0.18)"></rect>' +
-            '<text x="430" y="214" text-anchor="middle" fill="rgba(165,255,180,0.68)" font-size="18" font-family="IBM Plex Mono, monospace">No trace relationships yet.</text>' +
-          '</svg>';
-        }
-
-        const leftNodes = inputs.map((entry, index) => ({
-          ...entry,
-          x: leftX,
-          y: 104 + index * 72,
-          anchor: "end"
-        }));
-
-        const rightNodes = outputs.map((entry, index) => ({
-          ...entry,
-          x: rightX,
-          y: 104 + index * 72,
-          anchor: "start"
-        }));
-
-        const leftEdges = leftNodes.map((node, index) =>
-          renderSessionEdge({
-            fromX: node.x,
-            fromY: node.y,
-            toX: centerX - centerWidth / 2,
-            toY: centerY - 28 + index * 10,
-            color: node.color,
-            label: node.edgeLabel
-          })
-        ).join("");
-
-        const rightEdges = rightNodes.map((node, index) =>
-          renderSessionEdge({
-            fromX: centerX + centerWidth / 2,
-            fromY: centerY - 16 + index * 12,
-            toX: node.x,
-            toY: node.y,
-            color: node.color,
-            label: node.edgeLabel
-          })
-        ).join("");
-
-        const leftBoxes = leftNodes.map((node) => renderMapNode(node)).join("");
-        const rightBoxes = rightNodes.map((node) => renderMapNode(node)).join("");
-        const statChips = renderCenterStatChips(centerX, centerY + 18, centerStats);
-        const journeyStrip = journey.length
-          ? renderJourneyStrip(journey, width, 318)
-          : '<text x="430" y="348" text-anchor="middle" fill="rgba(165,255,180,0.58)" font-size="12" font-family="IBM Plex Mono, monospace">No recent flow cues yet.</text>';
-
-        return '<svg viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="Session map">' +
-          '<rect width="' + width + '" height="' + height + '" fill="rgba(0,0,0,0.14)"></rect>' +
-          '<rect x="' + shellX + '" y="' + shellY + '" width="' + shellWidth + '" height="' + shellHeight + '" rx="36" fill="rgba(4,10,16,0.62)" stroke="rgba(60,255,20,0.22)" stroke-width="2"></rect>' +
-          '<text x="44" y="42" fill="rgba(165,255,180,0.72)" font-size="12" font-family="IBM Plex Mono, monospace">inputs</text>' +
-          '<text x="430" y="42" text-anchor="middle" fill="rgba(165,255,180,0.72)" font-size="12" font-family="IBM Plex Mono, monospace">workload</text>' +
-          '<text x="816" y="42" text-anchor="end" fill="rgba(165,255,180,0.72)" font-size="12" font-family="IBM Plex Mono, monospace">outputs</text>' +
-          '<line x1="46" y1="66" x2="814" y2="66" stroke="rgba(60,255,20,0.12)" stroke-width="1"></line>' +
-          leftEdges +
-          rightEdges +
-          leftBoxes +
-          rightBoxes +
-          renderCenterNode(centerX, centerY, centerWidth, centerHeight, primary, centerStats) +
-          statChips +
-          '<text x="48" y="296" fill="rgba(165,255,180,0.72)" font-size="12" font-family="IBM Plex Mono, monospace">journey</text>' +
-          journeyStrip +
-        '</svg>';
-      }
-
-      function buildSessionInputNodes(snapshot) {
-        const nodes = [];
-        for (const entry of snapshot.topFiles || []) {
-          const role = classifySessionFile(entry.file);
-          if (role === "artifact" || role === "infra") {
-            continue;
-          }
-          nodes.push({
-            title: mapPathLabel(entry.file),
-            detail: formatNumber(entry.count) + " open_at",
-            color: role === "template" ? "#8af2d3" : "#7bffb9",
-            edgeLabel: role === "template" ? "template" : "open_at"
-          });
-        }
-        return nodes;
-      }
-
-      function buildSessionOutputNodes(snapshot, primary) {
-        const nodes = [];
-
-        for (const entry of snapshot.topFiles || []) {
-          if (classifySessionFile(entry.file) !== "artifact") {
-            continue;
-          }
-          nodes.push({
-            title: mapPathLabel(entry.file),
-            detail: formatNumber(entry.count) + " open attempts",
-            color: "#b7ff6d",
-            edgeLabel: "artifact"
-          });
-        }
-
-        if ((snapshot.counters.connect || 0) > 0) {
-          nodes.push({
-            title: "network",
-            detail: formatNumber(snapshot.counters.connect) + " connect",
-            color: "#72b6ff",
-            edgeLabel: "connect"
-          });
-        }
-        if ((snapshot.counters.write || 0) > 0) {
-          nodes.push({
-            title: "writes",
-            detail: formatBytes(snapshot.counters.bytes || 0),
-            color: "#ff5f7a",
-            edgeLabel: "write"
-          });
-        }
-
-        const otherProcesses = (snapshot.topProcesses || [])
-          .filter((entry) => entry.comm !== primary && !isWrapperProcess(entry.comm))
-          .slice(0, 2);
-        for (const entry of otherProcesses) {
-          nodes.push({
-            title: entry.comm,
-            detail: formatNumber(entry.count) + " events",
-            color: "#ffd84d",
-            edgeLabel: "execve"
-          });
-        }
-
-        return nodes;
-      }
-
-      function summarizePrimaryStats(snapshot, primary) {
-        const recentPrimaryEvents = (snapshot.recentEvents || []).filter((event) => event.comm === primary);
-        const counts = { open_at: 0, connect: 0, write: 0, execve: 0 };
-        for (const event of recentPrimaryEvents) {
-          if (Object.hasOwn(counts, event.kind)) {
-            counts[event.kind] += 1;
-          }
-        }
-
-        return [
-          {
-            label: "open",
-            value: formatNumber(counts.open_at || snapshot.counters.open_at || 0),
-            color: "#7bffb9"
-          },
-          {
-            label: "connect",
-            value: formatNumber(counts.connect || snapshot.counters.connect || 0),
-            color: "#72b6ff"
-          },
-          {
-            label: "write",
-            value: formatNumber(counts.write || snapshot.counters.write || 0),
-            color: "#ff5f7a"
-          }
-        ];
-      }
-
-      function buildSessionJourney(snapshot, primary) {
-        const steps = [];
-        const ordered = selectDisplayEvents(snapshot.recentEvents || []).slice().reverse();
-        for (const event of ordered) {
-          const step = journeyStepForEvent(event, primary);
-          if (!step) {
-            continue;
-          }
-          const previous = steps[steps.length - 1];
-          if (previous && previous.title === step.title && previous.kind === step.kind && previous.detail === step.detail) {
-            continue;
-          }
-          steps.push(step);
-          if (steps.length >= 4) {
-            break;
-          }
-        }
-
-        if (!steps.length && (snapshot.counters.connect || 0) > 0) {
-          steps.push({ kind: "connect", title: "network", detail: formatNumber(snapshot.counters.connect) + " connect", color: "#72b6ff" });
-        }
-        if (steps.length < 4 && (snapshot.counters.write || 0) > 0) {
-          steps.push({ kind: "write", title: "writes", detail: formatBytes(snapshot.counters.bytes || 0), color: "#ff5f7a" });
-        }
-
-        return steps.slice(0, 4);
-      }
-
-      function journeyStepForEvent(event, primary) {
-        if (event.kind === "open_at") {
-          const outcome = event.open_outcome || { status: "unknown", label: "attempt (outcome unknown)" };
-          return {
-            kind: "open_at",
-            title: mapPathLabel(event.file || "file"),
-            detail: outcome.status === "failed" ? "failed: " + outcome.label.split(":")[0]
-              : outcome.status === "unknown" ? "attempt: unknown" : outcome.label,
-            color: outcome.status === "failed" ? "#ff5f7a" : "#7bffb9"
-          };
-        }
-        if (event.kind === "connect") {
-          return {
-            kind: "connect",
-            title: "network",
-            detail: "socket connect",
-            color: "#72b6ff"
-          };
-        }
-        if (event.kind === "write") {
-          return {
-            kind: "write",
-            title: event.comm === primary ? "writes" : event.comm,
-            detail: formatBytes(event.bytes || 0),
-            color: "#ff5f7a"
-          };
-        }
-        if (event.kind === "execve") {
-          return {
-            kind: "execve",
-            title: event.comm || "process",
-            detail: "exec boundary",
-            color: "#ffd84d"
-          };
-        }
-        return null;
-      }
-
-      function renderSessionEdge({ fromX, fromY, toX, toY, color, label }) {
-        const midX = (fromX + toX) / 2;
-        const path = '<path d="M ' + fromX + ' ' + fromY +
-          ' C ' + midX + ' ' + fromY + ', ' + midX + ' ' + toY + ', ' + toX + ' ' + toY +
-          '" fill="none" stroke="' + color + '" stroke-opacity="0.44" stroke-width="3"></path>';
-        const labelX = midX;
-        const labelY = (fromY + toY) / 2 - 8;
-        const pill = '<g>' +
-          '<rect x="' + (labelX - 26) + '" y="' + (labelY - 10) + '" width="52" height="18" rx="9" fill="rgba(8,14,24,0.92)" stroke="' + color + '" stroke-opacity="0.34"></rect>' +
-          '<text x="' + labelX + '" y="' + (labelY + 3) + '" text-anchor="middle" fill="' + color + '" font-size="10" font-family="IBM Plex Mono, monospace">' + escapeHtml(label) + '</text>' +
-        '</g>';
-        return path + pill;
-      }
-
-      function renderCenterNode(centerX, centerY, width, height, primary, stats) {
-        return '<g>' +
-          '<rect x="' + (centerX - width / 2) + '" y="' + (centerY - height / 2) + '" width="' + width + '" height="' + height + '" rx="30" fill="rgba(25,76,25,0.34)" stroke="rgba(114,255,128,0.52)" stroke-width="2"></rect>' +
-          '<rect x="' + (centerX - width / 2 + 12) + '" y="' + (centerY - height / 2 + 12) + '" width="' + (width - 24) + '" height="' + (height - 24) + '" rx="22" fill="rgba(9,20,14,0.8)" stroke="rgba(123,255,185,0.16)"></rect>' +
-          '<text x="' + centerX + '" y="' + (centerY - 28) + '" text-anchor="middle" fill="#e7ffe9" font-size="16" font-weight="700" font-family="IBM Plex Sans, sans-serif">' + escapeHtml(primary) + '</text>' +
-          '<text x="' + centerX + '" y="' + (centerY - 8) + '" text-anchor="middle" fill="rgba(165,255,180,0.72)" font-size="11" font-family="IBM Plex Mono, monospace">current traced workload</text>' +
-          '<text x="' + centerX + '" y="' + (centerY + 62) + '" text-anchor="middle" fill="rgba(165,255,180,0.66)" font-size="11" font-family="IBM Plex Mono, monospace">' + stats.map((entry) => entry.value + " " + entry.label).join(" / ") + '</text>' +
-        '</g>';
-      }
-
-      function renderCenterStatChips(centerX, y, stats) {
-        const chipWidth = 56;
-        const gap = 12;
-        const totalWidth = stats.length * chipWidth + (stats.length - 1) * gap;
-        const startX = centerX - totalWidth / 2;
-
-        return stats.map((entry, index) => {
-          const x = startX + index * (chipWidth + gap);
-          return '<g>' +
-            '<rect x="' + x + '" y="' + y + '" width="' + chipWidth + '" height="32" rx="12" fill="rgba(8,14,24,0.88)" stroke="' + entry.color + '" stroke-opacity="0.34"></rect>' +
-            '<text x="' + (x + chipWidth / 2) + '" y="' + (y + 13) + '" text-anchor="middle" fill="' + entry.color + '" font-size="10" font-family="IBM Plex Mono, monospace">' + escapeHtml(entry.label) + '</text>' +
-            '<text x="' + (x + chipWidth / 2) + '" y="' + (y + 25) + '" text-anchor="middle" fill="#e7ffe9" font-size="11" font-weight="700" font-family="IBM Plex Mono, monospace">' + escapeHtml(entry.value) + '</text>' +
-          '</g>';
-        }).join("");
-      }
-
-      function renderJourneyStrip(steps, width, y) {
-        const pillWidth = 154;
-        const pillHeight = 54;
-        const gap = 16;
-        const totalWidth = steps.length * pillWidth + (steps.length - 1) * gap;
-        const startX = (width - totalWidth) / 2;
-
-        return steps.map((step, index) => {
-          const x = startX + index * (pillWidth + gap);
-          const arrow = index < steps.length - 1
-            ? '<path d="M ' + (x + pillWidth + 4) + ' ' + (y + pillHeight / 2) + ' L ' + (x + pillWidth + 12) + ' ' + (y + pillHeight / 2) + ' M ' + (x + pillWidth + 8) + ' ' + (y + pillHeight / 2 - 4) + ' L ' + (x + pillWidth + 12) + ' ' + (y + pillHeight / 2) + ' L ' + (x + pillWidth + 8) + ' ' + (y + pillHeight / 2 + 4) + '" fill="none" stroke="rgba(165,255,180,0.42)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path>'
-            : "";
-          return '<g>' +
-            '<rect x="' + x + '" y="' + y + '" width="' + pillWidth + '" height="' + pillHeight + '" rx="18" fill="rgba(8,14,24,0.92)" stroke="' + step.color + '" stroke-opacity="0.32"></rect>' +
-            '<text x="' + (x + 16) + '" y="' + (y + 20) + '" fill="' + step.color + '" font-size="10" font-family="IBM Plex Mono, monospace">' + escapeHtml(step.kind) + '</text>' +
-            '<text x="' + (x + 16) + '" y="' + (y + 34) + '" fill="#e7ffe9" font-size="13" font-weight="700" font-family="IBM Plex Sans, sans-serif">' + escapeHtml(step.title) + '</text>' +
-            '<text x="' + (x + 16) + '" y="' + (y + 47) + '" fill="rgba(165,255,180,0.68)" font-size="11" font-family="IBM Plex Mono, monospace">' + escapeHtml(step.detail) + '</text>' +
-            arrow +
-          '</g>';
-        }).join("");
-      }
-
-      function renderMapNode(node) {
-        const width = 184;
-        const height = 60;
-        const boxX = node.anchor === "end" ? node.x - width : node.x;
-        const textX = node.anchor === "end" ? node.x - 16 : node.x + 16;
-        const textAnchor = node.anchor === "end" ? "end" : "start";
-        return '<g>' +
-          '<rect x="' + boxX + '" y="' + (node.y - height / 2) + '" width="' + width + '" height="' + height + '" rx="18" fill="rgba(8,14,24,0.94)" stroke="' + node.color + '" stroke-opacity="0.28"></rect>' +
-          '<text x="' + textX + '" y="' + (node.y - 6) + '" text-anchor="' + textAnchor + '" fill="#e7ffe9" font-size="13" font-weight="700" font-family="IBM Plex Sans, sans-serif">' + escapeHtml(node.title) + '</text>' +
-          '<text x="' + textX + '" y="' + (node.y + 14) + '" text-anchor="' + textAnchor + '" fill="rgba(165,255,180,0.68)" font-size="11" font-family="IBM Plex Mono, monospace">' + escapeHtml(node.detail) + '</text>' +
-        '</g>';
-      }
-
-      function classifySessionFile(file) {
-        const path = String(file || "").toLowerCase();
-        if (isInfraPath(path)) {
-          return "infra";
-        }
-        if (
-          path.includes("/logs/") ||
-          path.includes("/dist/") ||
-          path.includes("summary") ||
-          path.endsWith(".svg") ||
-          path.endsWith(".html")
-        ) {
-          return "artifact";
-        }
-        if (path.includes("/templates/")) {
-          return "template";
-        }
-        return "input";
-      }
-
-      function mapPathLabel(file) {
-        const parts = String(file || "").split("/").filter(Boolean);
-        if (!parts.length) {
-          return "unknown";
-        }
-        if (parts.length === 1) {
-          return parts[0];
-        }
-        return parts.slice(-2).join("/");
-      }
-
-      function isWrapperProcess(comm) {
-        return isInfraProcess(comm);
-      }
-
-      function pickPrimaryProcess(snapshot) {
-        const preferred = preferredPrimaryProcess(snapshot);
-        if (preferred) {
-          return preferred;
-        }
-        const scores = new Map();
-        for (const event of snapshot.recentEvents || []) {
-          const comm = event.comm || "unknown";
-          let score = scores.get(comm) || 0;
-          if (event.kind === "connect") score += 16;
-          if (event.kind === "write") score += 10 + Math.min(Number(event.bytes || 0) / 64, 12);
-          if (event.kind === "open_at") score += isInterestingPath(event.file || "") ? 6 : 1;
-          if (event.kind === "execve") score += 5;
-          if (isInfraProcess(comm)) score -= 12;
-          scores.set(comm, score);
-        }
-
-        let best = snapshot.topProcesses?.[0]?.comm || "app";
-        let bestScore = -Infinity;
-        for (const [comm, score] of scores.entries()) {
-          if (score > bestScore) {
-            best = comm;
-            bestScore = score;
-          }
-        }
-        return best;
-      }
-
-      function preferredPrimaryProcess(snapshot) {
-        const demoName = snapshot.branding?.demo_name;
-        if (!demoName) {
-          return null;
-        }
-        const known = new Set((snapshot.topProcesses || []).map((entry) => entry.comm));
-        if (known.has(demoName)) {
-          return demoName;
-        }
-        for (const event of snapshot.recentEvents || []) {
-          if ((event.comm || "") === demoName) {
-            return demoName;
-          }
-        }
-        return null;
-      }
-
-      function shortEventLabel(event) {
-        if (event.kind === "open_at") return shortPath(event.file || "file");
-        if (event.kind === "connect") return "socket connect";
-        if (event.kind === "write") return formatBytes(event.bytes || 0);
-        if (event.kind === "execve") return (event.comm || "proc") + " exec";
-        return event.kind || "event";
-      }
-
-      function formatNumber(value) {
-        return new Intl.NumberFormat("en-US").format(Number(value || 0));
-      }
-
-      function formatBytes(value) {
-        const bytes = Number(value || 0);
-        if (bytes < 1024) return formatNumber(bytes) + " B";
-        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
-        return (bytes / (1024 * 1024)).toFixed(1) + " MB";
-      }
-
-      function formatMs(value) {
-        const ms = Number(value || 0);
-        if (ms < 1000) return Math.round(ms) + " ms";
-        return (ms / 1000).toFixed(2) + " s";
-      }
-
-      function escapeHtml(value) {
-        return String(value)
-          .replaceAll("&", "&amp;")
-          .replaceAll("<", "&lt;")
-          .replaceAll(">", "&gt;")
-          .replaceAll('"', "&quot;");
-      }
-
-      function escapeClass(value) {
-        return String(value).replace(/[^a-zA-Z0-9_-]/g, "_");
-      }
-
-      function setMarkup(node, nextHtml) {
-        if (node && node.innerHTML !== nextHtml) {
-          node.innerHTML = nextHtml;
-        }
-      }
-
-      function shortPath(value) {
-        const path = String(value || "");
-        if (path.length <= 30) return path;
-        return path.slice(0, 12) + "..." + path.slice(-15);
-      }
-
-      function isInterestingPath(file) {
-        return !isInfraPath(file);
-      }
-
-      function isNoiseBase(file) {
-        const base = String(file || "").split("/").pop()?.toLowerCase() || "";
-        return (
-          base === "ld.so.cache" ||
-          base === "locale-archive" ||
-          base === "cargo.lock" ||
-          base === "rust-toolchain" ||
-          base === "rust-toolchain.toml" ||
-          /^lib(c|gcc|pthread|m|dl|stdc\\+\\+)([-._]|$)/.test(base)
-        );
-      }
-
-      function isInfraProcess(comm) {
-        const value = String(comm || "").toLowerCase();
-        return (
-          value === "cargo" ||
-          value === "rustc" ||
-          value === "exec-target-fro" ||
-          value === "containerd" ||
-          value === "containerd-shim" ||
-          value === "dockerd" ||
-          value === "runc" ||
-          value === "cc" ||
-          value === "ld" ||
-          value === "collect2" ||
-          value === "bash" ||
-          value === "sh" ||
-          value.startsWith("containerd") ||
-          value.startsWith("docker")
-        );
-      }
-
-      function isInfraPath(file) {
-        const path = String(file || "").toLowerCase();
-        return (
-          path.startsWith("/usr") ||
-          path.startsWith("/lib") ||
-          path.startsWith("/etc") ||
-          path.startsWith("/proc") ||
-          path.startsWith("/sys") ||
-          path.startsWith("/dev") ||
-          path.startsWith("/var/lib/desktop-containerd") ||
-          path.startsWith("/var/lib/containerd") ||
-          path.startsWith("/var/run/docker") ||
-          path.startsWith("/run/containerd") ||
-          path.startsWith("/run/desktop-containerd") ||
-          path.includes("/daemon/io.containerd") ||
-          path.includes("/cargo-target/") ||
-          path.includes("/rustup/toolchains/") ||
-          path.includes("/usr/local/cargo") ||
-          path.includes("/.cargo/") ||
-          path.includes("/tls/") ||
-          path.includes("/atomics/") ||
-          path.includes(".so") ||
-          isNoiseBase(path)
-        );
-      }
-
-      const canvas = document.getElementById("matrix");
-      const ctx = canvas.getContext("2d");
-      let drops = [];
-      let columns = 0;
-      const glyphs = "01OXCW{}[]<>/\\\\|:-=+*";
-
-      function resize() {
-        canvas.width = window.innerWidth * window.devicePixelRatio;
-        canvas.height = window.innerHeight * window.devicePixelRatio;
-        canvas.style.width = window.innerWidth + "px";
-        canvas.style.height = window.innerHeight + "px";
-        ctx.setTransform(window.devicePixelRatio, 0, 0, window.devicePixelRatio, 0, 0);
-        columns = Math.floor(window.innerWidth / 18);
-        drops = Array.from({ length: columns }, () => Math.random() * window.innerHeight / 18);
-      }
-
-      function draw() {
-        if (reduceMotion) {
-          ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
-          return;
-        }
-        ctx.fillStyle = "rgba(5, 8, 15, 0.12)";
-        ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
-        ctx.font = "16px IBM Plex Mono, monospace";
-
-        for (let i = 0; i < drops.length; i += 1) {
-          const char = glyphs[Math.floor(Math.random() * glyphs.length)];
-          const x = i * 18;
-          const y = drops[i] * 18;
-          ctx.fillStyle = i % 7 === 0 ? "rgba(190,255,200,0.95)" : "rgba(60,255,20,0.75)";
-          ctx.fillText(char, x, y);
-          if (y > window.innerHeight && Math.random() > 0.972) {
-            drops[i] = 0;
-          }
-          drops[i] += 1 + Math.random() * 0.35;
-        }
-        requestAnimationFrame(draw);
-      }
-
-      if (reducedMotionQuery) {
-        const syncMotionPreference = (event) => {
-          reduceMotion = Boolean(event.matches);
-          resize();
-          draw();
-        };
-        if (typeof reducedMotionQuery.addEventListener === "function") {
-          reducedMotionQuery.addEventListener("change", syncMotionPreference);
-        } else if (typeof reducedMotionQuery.addListener === "function") {
-          reducedMotionQuery.addListener(syncMotionPreference);
-        }
-      }
-
-      window.addEventListener("resize", resize);
-      resize();
-      draw();
-    </script>
-  </body>
-</html>`;
+function icon(name) {
+  const paths = {
+    library: "M4 4v16M9 4v16m5-15 5 15",
+    compare: "M4 7h15m-4-4 4 4-4 4m5 6H5m4-4-4 4 4 4",
+    program: "M3 4h18v16H3z M7 9l3 3-3 3m6 0h4",
+    network: "M5 8v-4h14v4M12 8v5M5 16v-3h14v3M2 16h6v5H2zm14 0h6v5h-6z",
+    file: "M5 3h9l5 5v13H5z M14 3v6h5M9 13h6m-6 4h4",
+    warn: "M12 3 2 20h20L12 3zm0 6v5m0 3v.2",
+    right: "m9 6 6 6-6 6", jump: "M5 12h14m-6-6 6 6-6 6",
+    close: "M6 6l12 12M6 18 18 6",
+    clock: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2",
+    activity: "M2 12h5l3-9 4 18 3-9h5",
+    restart: "M4 10a8 8 0 1 1 2 8M4 4v6h6",
+    back: "M6 5v14m12-14L9 12l9 7z", step: "M18 5v14M6 5l9 7-9 7z",
+    play: "M6 4v16l13-8z", pause: "M6 5h4v14H6zm8 0h4v14h-4z",
+    zoom: "M16 9a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-4 0H6m3-3v6m6 3 6 6",
+    search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
+    copy: "M9 9h11v12H9zM5 16H3V3h11v2",
+    ok: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0m-13 0 3 3 5-6",
+    failed: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0m-12-3 6 6m0-6-6 6",
+    info: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.5",
+    code: "M8 6l-6 6 6 6m8-12 6 6-6 6M14 3l-4 18"
+  };
+  return `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[name]}"/></svg>`;
 }
 
-module.exports = { createState, handleTraceRecord, buildSnapshot, clearTraceState, openOutcome, renderHtml, analyzeCapture, summarize, parseCapture, beginSource };
+function renderHtml(report = null) {
+  // The Rust launcher embeds just this file. Keep the actual browser functions
+  // executable as JavaScript so Node tests and reports use the same code.
+  const helpers = [icon, parseCapture, isTraceRecord, captureTime, openOutcome,
+    resultOf, analyzeCapture, summarize, traceReader].join("\n\n");
+  // Parse as JSON (not an object literal) and never let a path close the script.
+  const data = JSON.stringify(JSON.stringify(report)).replaceAll("<", "\\u003c");
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>ebpf-tracker · Trace viewer</title>
+<style>
+@font-face { font-family: Instrument; font-weight:400 700; font-display:swap; src:url(data:font/woff2;base64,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) format("woff2") }
+:root {
+  color-scheme:dark; --bg:#05080f; --panel:#0d1320; --edge:#273245; --line:#1d2738;
+  --text:#f4f7ff; --soft:#c3cede; --muted:#9fadc4; --blue:#89bfff; --hot:#ffad7c;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font: 14px/1.45 Instrument,system-ui,sans-serif; font-variant-numeric:tabular-nums;
+  background:var(--bg); color:var(--text); -webkit-text-size-adjust:100%;
+}
+* { box-sizing:border-box; min-width:0 }
+[hidden] { display:none!important }
+body,h1,h2,h3,p,pre,dl,dd { margin:0 }
+button,select,input { font:inherit; color:inherit; border:1px solid var(--edge); border-radius:8px; background:#101827; padding:7px 11px }
+button,a,summary,select,input[type=range] { cursor:pointer; touch-action:manipulation }
+button,a,.inline,.row,.tools,.brand,.bar,.title,.search,h2,.segment,.heading,.legend { display:flex; align-items:center; gap:9px }
+button,a { justify-content:center; color:var(--soft); font-weight:550; text-decoration:none; text-align:left }
+button:enabled:hover,summary:hover,a:hover { color:white; background:#1b2a41 }
+button:disabled { opacity:.45; cursor:default }
+a,.text { border:0; color:var(--blue); padding:4px 0; background:none }
+:focus-visible { outline:2px solid #a7d6ff; outline-offset:2px; z-index:3; position:relative }
+.sr,.skip:not(:focus) { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+svg { width:17px; height:17px; flex:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; fill:none }
+code,pre,time,.value,#elapsed { font:13px/1.45 var(--mono); overflow-wrap:anywhere }
+pre { white-space:pre-wrap; padding:12px; background:#060b14; border-radius:8px }
+.muted,.unknown,.pending { color:var(--muted) }
+.succeeded,.blue { color:var(--blue) }
+.failed { color:var(--hot) }
+.wrap { width:min(95%,1600px); margin:auto }
+header { background:#090e18; border-bottom:1px solid var(--edge) }
+.bar { height:60px; gap:18px }
+.brand { font-size:21px; font-weight:700; letter-spacing:-.7px }
+.brand svg { width:29px; height:29px; stroke:none }
+.mode { border-left:1px solid #374158; padding-left:18px; color:var(--muted) }
+.tools { margin-left:auto }
+.tools button { font-size:13px; gap:6px; white-space:nowrap }
+.tools .wide { margin-left:-3px }
+#library .wide { margin:0 -3px 0 0 }
+.heading { margin:19px 0; justify-content:space-between }
+h1 { font-size:27px; letter-spacing:-.8px; line-height:1.25; overflow-wrap:anywhere }
+h2 { font-size:17px; font-weight:650; letter-spacing:-.35px }
+h3 { font-size:15px; font-weight:600 }
+.title { gap:14px; flex-wrap:wrap }
+#status { font-size:13px; color:var(--blue); display:flex; align-items:center; gap:7px }
+#status::before { content:""; border-radius:50%; width:7px; height:7px; background:currentColor }
+#metadata { margin-top:5px; font-size:13px; flex-wrap:wrap; gap:4px 16px }
+#metadata span { display:flex; gap:6px; align-items:center }
+#metadata svg { width:15px; height:15px }
+#health { border-radius:32px; font-size:13px; max-width:42%; flex:none }
+#health.failed { background:#291e1a; border-color:#61412e }
+#health.failed:hover { background:#402d20 }
+#notice,#diagnostics { color:var(--hot); margin:12px 0; overflow-wrap:anywhere }
+.panel,article,dialog { border:1px solid var(--edge); background:var(--panel); border-radius:14px }
+#answers { display:grid; grid-template-columns:1fr 1.16fr 1.48fr 1.18fr; gap:14px }
+article { display:flex; flex-direction:column; padding:16px 17px 12px; min-height:204px }
+article h2 svg { color:var(--blue); height:19px; width:19px }
+article:last-child h2 svg { color:var(--hot) }
+.count,#matches { flex:none; font-size:13px; letter-spacing:0; font-weight:550; color:var(--soft); background:#1b273b; padding:1px 7px; border-radius:6px }
+article:last-child .count { color:var(--hot); background:#37241f }
+.row { justify-content:space-between }
+article>.row>button { padding:4px; background:transparent; border:none; width:auto; margin-right:-5px }
+.summary { font-size:13px; color:var(--muted); margin:7px 0 9px; overflow-wrap:anywhere }
+.item { display:flex; width:100%; justify-content:space-between; padding:5px 0; border:none; background:none; border-radius:4px; font-weight:500; gap:8px }
+.program-path { color:var(--muted); margin:9px 0; font-size:12px }
+.item small { font-size:13px; color:var(--muted); flex:none }
+.item small.cut { max-width:42% }
+#answers article:last-child .item .cut:first-child { white-space:normal; overflow-wrap:anywhere; line-height:1.35 }
+.cut { white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+.item code { font-size:12.5px; color:var(--text) }
+.item b { font-size:13px; color:var(--text); flex:none; font-weight:600 }
+.processes:has(:only-child) { grid-template-columns:1fr }
+.processes { display:grid; grid-template-columns:1fr 1fr; gap:1px 14px }
+.processes .item { border-bottom:2px solid #1d2c44; border-image:linear-gradient(to right,#659ef2 var(--share),#1d2c44 var(--share)) 1 }
+.peer { display:block; padding:4px 0 5px }
+.peer+.peer { border-top:1px solid var(--line); padding-top:7px }
+.peer .row { font-size:13px; gap:5px; flex-wrap:wrap }
+.peer .row+.row { margin-top:3px; color:var(--muted) }
+.peer code { color:var(--blue); font-size:13px }
+.foot { padding-top:6px; margin-top:auto; font-size:13px; color:var(--muted) }
+.foot a,.foot button { justify-content:start; width:100%; font-size:13px }
+.foot svg { width:15px }
+.timeline,#events { margin-top:15px }
+.timeline { padding:14px 20px 10px }
+.time-head { gap:24px; flex-wrap:wrap }
+#body .item>span,#detail .item>span { overflow-wrap:anywhere }
+#body .item b,#detail .item b { max-width:42%; text-align:right }
+.legend { gap:16px; font-size:12px; color:var(--blue) }
+.time-head button { font-size:13px; padding:4px 8px }
+.chart { padding-bottom:22px; display:grid; grid-template-columns:112px 1fr; gap:20px; margin:11px 6px 6px 0 }
+#lanes button { padding:0; font-size:13px; height:26px; border:0; background:none; justify-content:space-between; width:100% }
+#lanes button:hover { color:var(--blue) }
+#lanes b { font-weight:500; color:var(--muted) }
+#plot { position:relative; user-select:none }
+#points { position:absolute; inset:0; width:100%; height:100%; cursor:crosshair; touch-action:pan-y }
+#ticks { position:absolute; top:100%; width:100%; font:12px/22px var(--mono); color:var(--muted) }
+#ticks span { position:absolute; white-space:nowrap; transform:translateX(-50%) }
+#ticks span:first-child { transform:none }
+#ticks span:last-child { transform:translateX(-100%) }
+#selected-point { width:15px; height:15px; border-radius:50%; transform:translate(-50%,-50%); border:1.75px solid currentColor; box-shadow:0 0 0 4px #75b8ff19 }
+#selected-point,#brush,#cursor,#idle,#tooltip { position:absolute; pointer-events:none }
+#brush { inset-block:0; background:#5294ff30; border-inline:1px solid var(--blue) }
+#cursor { height:100%; border-left:1.5px solid var(--blue) }
+#cursor:before { content:""; position:absolute; top:-2px; left:-4px; border-top:6px solid var(--blue); border-inline:4px solid transparent }
+#idle { top:50%; transform:translate(-50%,-50%); background:var(--panel); color:var(--muted); padding:3px 10px; white-space:nowrap; font-size:13px }
+#tooltip { z-index:4; background:#1b2940; padding:8px 11px; border:1px solid #425572; border-radius:8px; max-width:min(320px,100%); overflow-wrap:anywhere; font-size:13px }
+#transport { border-top:1px solid var(--line); padding-top:9px; gap:16px }
+.controls button { border:0; background:none; border-radius:50%; padding:6px; height:32px; width:32px }
+.controls svg { fill:currentColor; width:16px }
+#restart svg { fill:none; width:18px }
+.controls #play { color:#071424; background:var(--blue); width:35px; height:35px }
+.controls #play:hover { background:#aed9ff }
+#speed { padding:4px 6px; font-size:13px }
+#scrub { color:var(--blue); flex:1; height:24px; accent-color:var(--blue); padding:0; margin:0 }
+#elapsed { color:var(--soft); white-space:nowrap }
+#window { margin:5px 0; font-size:13px }
+#events { margin-bottom:32px; scroll-margin-top:12px }
+.filters { padding:13px 18px; justify-content:flex-start; flex-wrap:wrap; gap:12px }
+.filters h2 { margin-right:12px }
+.filters select { max-width:200px }
+.segment { gap:2px; padding:3px; border-radius:9px; background:#060b13 }
+.segment button { border:0; font-size:13px; color:var(--muted); background:none; padding:5px 11px; border-radius:7px }
+.segment [aria-pressed=true] { color:#bfddff; background:#213756 }
+.segment [data-result=failed][aria-pressed=true] { color:var(--hot); background:#38271f }
+.search { margin-left:auto; position:relative; color:var(--muted); flex:1 1 200px; max-width:330px }
+.search svg { position:absolute; left:10px }
+.search input { width:100%; padding-left:34px; background:#090f1a }
+input::placeholder { color:var(--muted) }
+#scope { background:#142138; padding:4px 18px; color:var(--blue); font-size:13px; overflow-wrap:anywhere }
+#scope button { flex:none }
+.split { display:grid; grid-template-columns:1.7fr 1fr; border-top:1px solid var(--edge) }
+.columns { display:grid; grid-template-columns:88px .81fr .74fr 2.45fr 1.15fr; align-items:center; gap:8px; padding:0 18px; width:100% }
+.labels { min-height:34px; font-size:12px; font-weight:600; color:var(--muted); background:#090f19 }
+#rows { max-height:429px; overflow:auto; overscroll-behavior:contain }
+button.columns { height:39px; font-weight:450; font-size:13px; border:0; border-top:1px solid var(--line); background:none; border-radius:0 }
+button.columns:focus-visible { outline-offset:-2px }
+button.columns[aria-pressed=true] { background:#162844; box-shadow:inset 3px 0 var(--blue) }
+button.columns time { color:var(--muted); font-size:12px }
+button.columns code { font-size:12px }
+button.columns .inline { gap:5px; white-space:nowrap; font-size:12.5px }
+button.columns svg { width:15px }
+.empty { padding:22px; color:var(--muted) }
+.pager { padding:9px 18px; color:var(--muted); font-size:13px; border-top:1px solid var(--line) }
+.pager button { padding:4px 9px }
+#detail { padding:19px 22px; border-left:1px solid var(--edge); overflow-wrap:anywhere }
+.eyebrow { font-size:11px; font-weight:650; text-transform:uppercase; letter-spacing:1.3px; color:var(--muted) }
+#detail>h3:first-of-type { font-size:24px; font-weight:650; letter-spacing:-.55px; margin:6px 0 3px }
+#detail p,dialog p { color:var(--soft); margin:5px 0 12px }
+.target { background:#070c15; padding:9px 12px; border:1px solid var(--edge); border-radius:8px; margin:13px 0 }
+.target button { width:auto; flex:none; padding:5px; background:transparent; border:0 }
+dl { display:flex; gap:10px 22px; flex-wrap:wrap; justify-content:space-between; margin:14px 0 }
+dt { color:var(--muted); font-size:12px }
+dd { font:13px/1.6 var(--mono) }
+.actions { display:flex; gap:15px; border-top:1px solid var(--edge); padding-top:10px; flex-wrap:wrap }
+.actions button { font-size:13px }
+#detail h3:not(:first-of-type),#detail .row h3 { font-size:15px; margin:10px 0 }
+#detail .item { border-top:1px solid var(--line); padding-block:8px }
+#detail .item:last-child { border-bottom:1px solid var(--line) }
+summary { color:var(--blue); padding:6px 0 }
+dialog { width:min(660px,94%); max-height:85dvh; padding:20px; color:var(--text); box-shadow:0 24px 90px #0009; overflow-wrap:anywhere }
+dialog::backdrop { background:#010409b8 }
+dialog>.row { position:sticky; top:-20px; margin-top:-20px; padding:16px 0; background:var(--panel); z-index:5 }
+dialog h2 { font-size:21px }
+dialog h3 { margin:16px 0 6px }
+dialog .item { border-top:1px solid var(--edge); padding:10px 3px; border-radius:0 }
+dialog .item span:last-child,dialog .item b { max-width:50%; text-align:right }
+dialog .item span:first-child { text-align:left }
+dialog .metric { padding:9px 0; border-bottom:1px solid var(--edge) }
+dialog label { display:grid; gap:7px; flex:1 }
+dialog form button { margin:18px 0 0 auto }
+#body .grid { display:grid; grid-template-columns:2fr 1fr 1fr; gap:10px; margin:10px 0; border-bottom:1px solid var(--line); padding:8px 0 }
+#body .grid>*:not(:first-child) { text-align:right }
+#body .grid.changed { background:#152338; color:#b3daff; padding:8px; border-radius:6px }
+@media (max-width:1180px) {
+  #answers { grid-template-columns:1fr 1fr }
+  .split { grid-template-columns:1.35fr 1fr }
+  .columns { grid-template-columns:70px .8fr .8fr 1.5fr 1.15fr }
+  .filters { gap:8px }
+  .legend { display:none }
+}
+@media (max-width:900px) {
+  .split { display:flex; flex-direction:column-reverse }
+  #detail { border-left:none; border-bottom:1px solid var(--edge); scroll-margin-top:10px }
+  .filters .search { max-width:none }
+  .mode { display:none }
+  .tools .wide { display:none }
+}
+@media (max-width:650px) {
+  .wrap { width:calc(100% - 28px) }
+  .bar { gap:4px; height:55px }
+  .brand { font-size:17px; gap:6px }
+  .brand svg { width:23px }
+  .tools { gap:5px }
+  .tools button { padding:7px; gap:4px; font-size:12px }
+  .heading { display:block; margin:16px 0 12px }
+  h1 { font-size:22px }
+  .title { gap:4px 9px }
+  #status { font-size:12px }
+  #metadata { font-size:12px; gap:3px 10px }
+  #health { max-width:100%; padding:5px 10px; margin-top:9px; font-size:12px }
+  #answers { grid-template-columns:1fr; gap:9px }
+  article { padding:10px 14px; min-height:auto }
+  #answers.has-network article:nth-child(3) { grid-row:1 }
+  #answers.no-network article:nth-child(4) { grid-row:1 }
+  article h2 { font-size:16px }
+  .summary { margin:4px 0 }
+  .foot { padding-top:3px }
+  .timeline { padding:12px; margin-top:9px }
+  .time-head { gap:4px }
+  .time-head h2 { font-size:15px }
+  .time-head .tools button { padding:5px }
+  .time-head .tools { margin-left:auto }
+  .chart { grid-template-columns:78px 1fr; gap:9px }
+  #lanes button { font-size:12px }
+  #ticks { font-size:11px }
+  #transport { flex-wrap:wrap; gap:6px }
+  #scrub { flex-basis:100%; order:-1 }
+  .controls { gap:3px }
+  #elapsed { font-size:11px }
+  #transport { justify-content:center }
+  #events { margin-top:9px }
+  #metadata span:last-child:not(.windowed) { display:none }
+  .filters { padding:10px }
+  .filters select { flex:1 1 43%; max-width:none; width:45% }
+  .filters .search { flex-basis:100% }
+  .filters h2 { flex:1 1 76px }
+  .filters .segment { flex:none }
+  .filters h2 span { white-space:nowrap }
+  .filters h2 { font-size:16px; margin-right:auto }
+  .segment button { padding:6px 8px }
+  input,select { font-size:16px }
+  #detail { padding:14px }
+  .columns { padding:6px 12px; grid-template-columns:65px 1fr 1fr 1.5fr; gap:4px; font-size:12px }
+  .columns>:nth-child(4) { grid-column:1/-1; grid-row:2 }
+  .labels>:nth-child(4) { display:none }
+  button.columns { height:58px }
+  #rows { max-height:350px }
+  button.columns .inline { font-size:12px }
+  #scope { padding:4px 10px; flex-wrap:wrap }
+}
+@media (max-width:365px) { .tools svg { display:none } }
+@media (prefers-reduced-motion:reduce) { * { scroll-behavior:auto!important; transition:none!important } }
+/* Instrument Sans, embedded for offline use.
+Copyright 2022 The Instrument Sans Project Authors (https://github.com/Instrument/instrument-sans)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+*/
+</style>
+</head>
+<body>
+<a class="skip" href="#events">Skip to events</a>
+<header><div class="wrap bar">
+  <div class="brand"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
+  <path d="M4 18h6c5 0 6-11 13-11h7M10 18c5 0 6 11 13 11h7" stroke="#498fff" stroke-width="3.6"/>
+  <circle cx="5" cy="18" r="4.4" fill="#c6e7ff"/><circle cx="30" cy="7" r="4.4" fill="#86c7ff"/><circle cx="30" cy="29" r="4.4" fill="#508cff"/>
+</svg>ebpf-tracker</div>
+  <div class="mode">${report ? "Trace report" : "Trace viewer"}</div>
+  <div class="tools">
+    <button id="compare">${icon("compare")}Compare<span class="wide"> captures</span></button>
+    <button id="library" hidden>${icon("library")}<span class="wide">Replay </span>Library</button>
+    <input id="second" type="file" accept=".jsonl,.log,.json,.txt" hidden>
+  </div>
+</div></header>
+<main class="wrap">
+  <section class="heading" aria-label="Capture">
+    <div><div class="title"><h1 id="name">Opening trace…</h1><span id="status" role="status"></span></div>
+      <div id="metadata" class="inline muted"></div>
+    </div>
+    <button id="health" hidden></button>
+  </section>
+  <div id="notice" role="alert" hidden></div>
+  <details id="diagnostics" hidden><summary>Live diagnostics</summary><pre></pre></details>
+  <section id="answers" aria-label="Capture overview"></section>
+  <section class="panel timeline" aria-labelledby="time-title">
+    <div class="row time-head">
+      <h2 id="time-title">Session timeline</h2>
+      <div class="legend"><span>● Successful</span><span class="failed">◆ Failed</span><span class="muted">○ Pending / unknown</span></div>
+      <div class="tools">
+        <button id="fit" class="text">${icon("zoom")}Fit activity</button>
+        <button id="range">Select range</button>
+      </div>
+    </div>
+    <div class="chart">
+      <div id="lanes"></div>
+      <div id="plot">
+        <canvas id="points" aria-label="Session timeline. Use lane buttons to inspect events or Select range to zoom."></canvas>
+        <div id="selected-point" hidden></div><div id="brush" hidden></div><div id="cursor" hidden></div><span id="idle" hidden></span>
+        <div id="ticks"></div>
+        <div id="tooltip" hidden></div>
+      </div>
+    </div>
+    <div id="transport" class="row" hidden>
+      <div class="inline controls">
+        <button id="restart" title="Restart" aria-label="Restart">${icon("restart")}</button>
+        <button id="backward" title="Previous record" aria-label="Previous record">${icon("back")}</button>
+        <button id="play" aria-label="Play">${icon("play")}</button>
+        <button id="step" title="Step one record" aria-label="Step one record">${icon("step")}</button>
+        <select id="speed" aria-label="Replay speed"></select>
+      </div>
+      <input id="scrub" aria-label="Replay position in milliseconds" type="range" min="0" max="1" value="0">
+      <output id="elapsed" for="scrub"></output>
+    </div>
+    <div id="window" class="muted" hidden></div>
+  </section>
+  <section class="panel" id="events" tabindex="-1" aria-labelledby="events-title">
+    <div class="row filters">
+      <h2 id="events-title">Events <span id="matches"></span></h2>
+      <div class="segment" id="results" role="group" aria-label="Outcome filter">
+        <button data-result="" aria-pressed="true">All</button>
+        <button data-result="failed">Failed</button>
+        <button data-result="succeeded">Successful</button>
+      </div>
+      <select id="kind" aria-label="System call"></select>
+      <select id="process" aria-label="Process focus"></select>
+      <label class="search">${icon("search")}<input type="search" id="query" aria-label="Search events" placeholder="Path, address, PID, errno…"></label>
+    </div>
+    <div id="scope" class="row" hidden><span></span><button class="text" id="reset">Clear filters ${icon("close")}</button></div>
+    <div class="split">
+      <div class="list">
+        <div class="columns labels"><span>Time</span><span>Process</span><span>Syscall</span><span>Target</span><span>Result</span></div>
+        <div id="rows" role="group" aria-label="Matching events. Use up and down arrows to inspect rows."></div>
+        <div class="pager row" hidden><button id="prev">Previous</button><span id="page"></span><button id="next">Next</button></div>
+      </div>
+      <aside id="detail" tabindex="-1" aria-label="Selected event"></aside>
+    </div>
+  </section>
+  <div id="announcement" role="status" class="sr"></div>
+  <noscript>Enable JavaScript to inspect the trace locally.</noscript>
+</main>
+<dialog id="modal" aria-labelledby="modal-title">
+  <div class="row"><h2 id="modal-title"></h2><button id="dismiss" aria-label="Close">${icon("close")}</button></div>
+  <div id="body"></div>
+</dialog>
+<script>
+${helpers}
+traceReader(JSON.parse(${data}));
+</script>
+</body></html>`;
+}
+
+
+function traceReader(report) {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const esc = value => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+  const nameOf = kind => kind === "open_at" ? "openat" : kind;
+  const plural = (n, name, suffix = "s") => `${n} ${name}${n === 1 ? "" : suffix}`;
+  const ms = time => time === null ? "—" : "+" + time + " ms";
+  const stamp = time => time === null ? "Time unavailable" : new Date(time).toISOString().replace("T", " ").replace("Z", " UTC");
+  const dest = row => row.address || row.file || (row.raw.fd != null ? "fd " + row.raw.fd : "Target unknown");
+  const pathEnd = file => file.length <= 31 ? file : "…" + file.slice(-29);
+  const action = (id, label, content, cls = "item", share) => {
+    const aria = cls === "icon" ? ` aria-label="${esc(label)}"` : "";
+    const style = share === undefined ? "" : ` style="--share:${share}%"`;
+    return `<button class="${cls}" data-action="${esc(id)}"${aria}${style} title="${esc(label)}">${content}</button>`;
+  };
+  const line = (left, right) => `<div class="row metric"><span>${esc(left)}</span><b>${esc(right)}</b></div>`;
+  const option = (value, label) => `<option value="${esc(value)}">${esc(label)}</option>`;
+  const timeLabel = row => `<time title="${stamp(captureTime(row.raw))}">${ms(row.time)}</time>`;
+  const pageSize = 250;
+  const healthLabels = [
+    ["lost_events", "Lost events"], ["untracked_tasks", "Untracked tasks"],
+    ["unparsed_lines", "Unparsed lines"], ["truncated_paths", "Paths at length limit"]
+  ];
+  let source, trace, summary, selected, subset, range, comparison, modalSummary;
+  const isFailureLink = () => ["#failed-file-opens", "#open-failures"].includes(location.hash);
+  let outcome = "", page = 0, filtered = [], lanes = [], following = false;
+  let jsonOpen = false, comparing = false, scrubbing = false, drag = null;
+
+  function setOptions(element, html) {
+    const value = element.value;
+    if (element.innerHTML !== html) element.innerHTML = html;
+    element.value = value;
+    if (element.selectedIndex < 0) element.selectedIndex = 0;
+  }
+
+  function showHealth() {
+    const warnings = [];
+    const metrics = trace.metrics;
+    for (const [key, label] of healthLabels) {
+      if (metrics.has(key) && (metrics.get(key) || key === "lost_events" || key === "unparsed_lines")) {
+        const short = { lost_events:"lost", unparsed_lines:"unparsed", truncated_paths:"paths at limit" };
+        warnings.push(metrics.get(key) + " " + (short[key] || label.toLowerCase()));
+      }
+    }
+    if (source.skipped) warnings.push(plural(source.skipped, "skipped line"));
+    const missing = healthLabels.some(([key]) => !metrics.has(key));
+    const badge = $("health");
+    badge.hidden = false;
+    const risk = source.skipped || healthLabels.some(([key]) => metrics.get(key));
+    badge.className = risk ? "failed" : missing ? "muted" : "succeeded";
+    badge.innerHTML = icon(risk ? "warn" : missing ? "info" : "ok") +
+      (warnings.join(" · ") || "Health unreported") + (missing && warnings.length ? " · Partial" : "") + icon("right");
+    badge.setAttribute("aria-label", "Capture health · " + badge.textContent);
+  }
+
+  function healthPanel() {
+    const items = healthLabels.map(([key, label]) => line(label, trace.metrics.get(key) ?? "Unreported"));
+    modal("Capture health", `<p>Collector totals for the original trace. Missing metrics cannot establish a complete capture.</p>
+      ${items.join("")}${line("Lines skipped by this viewer", source.skipped)}
+      <p>Paths at the length limit may be incomplete. A name of exactly that length is also counted.</p>
+      <h3>Original aggregates</h3><pre>${esc(JSON.stringify(Object.fromEntries(trace.metrics), null, 2))}</pre>`);
+  }
+
+  function modal(title, html) {
+    $("modal-title").textContent = title;
+    $("body").innerHTML = html;
+    if (!$("modal").open) $("modal").showModal();
+    $("modal").scrollTop = 0;
+  }
+
+  function overview() {
+    const { programs, opens, written, failedExecs, failures, network, counts, files } = summary;
+    const card = (name, glyph, count, label, content, footer) =>
+      `<article><div class="row"><h2>${icon(glyph)}${name}<span class="count">${count}</span></h2>
+      ${action(name, "View all " + name.toLowerCase(), icon("right"), "icon")}</div>
+      <p class="summary">${label}</p>${content}<div class="foot">${footer}</div></article>`;
+    const link = (id, label) => action(id, label, label + icon("jump"), "text");
+    const execs = counts.get("execve") || 0;
+    const starts = programs.reduce((sum, p) => sum + p.starts, 0);
+    const pids = programs.length === 1 ? new Set(programs[0].rows.map(r => r.raw.pid)) : null;
+    const processList = programs.slice(0, 6).map(({ comm, rows }, i) => action("program:" + i,
+      `Focus ${comm} · ${rows.length} events`, `<span class="cut">${esc(comm)}${pids?.size === 1 && rows[0].raw.pid != null ? ' <small> · PID ' + esc(rows[0].raw.pid) + '</small>' : ""}</span><b>${rows.length}</b>`,
+      "item", 100 * rows.length / programs[0].rows.length)).join("");
+    const paths = new Set(trace.rows.filter(r => r.kind === "execve" && r.status === "succeeded").map(r => r.file));
+    const executable = programs.length === 1 && paths.size === 1 && paths.values().next().value;
+    const entries = written.length ? written : files;
+    const fileList = entries.slice(0, 3).map((entry, i) => action((written.length ? "written:" : "file:") + i, entry.file,
+      `<code class="cut">${esc(pathEnd(entry.file))}</code><small>${written.length ? entry.bytes + " B" : plural(entry.opens, "open")}</small>`)).join("");
+    const peers = network.slice(0, 2).map((p, i) => {
+      const label = p.address || "Address unknown";
+      const bytes = p.writes.length === 2 && p.writes[0].bytes === p.writes[1].bytes && p.writes[0].bytes > 0 ?
+        "2 × " + p.writes[0].bytes + " B" : p.bytes + " B";
+      const times = p.first === p.last ? ms(p.first) : `+${p.first} – +${p.last} ms`;
+      return action("peer:" + i, label + " · filter events",
+        `<span class="row"><code class="cut">${esc(label)}</code><b>${plural(p.connects, "connect")}</b>
+         <b title="${p.bytes} bytes total">${bytes}</b></span><span class="row"><span class="${p.failed ? "failed" : ""}">${p.failed} failed${p.pending ? " · " + p.pending + " pending" : ""}${p.unknown ? " · " + p.unknown + " unknown" : ""}</span>
+         <span title="First and last connect · ${p.first === null ? "unknown" : stamp(trace.start+p.first) + " – " + stamp(trace.start+p.last)}">${times}</span></span>`, "item peer");
+    }).join("");
+    const probes = failures.filter(g => g.probe).reduce((sum, g) => sum + g.rows.length, 0);
+    const otherGroups = failures.filter(g => !g.probe);
+    const shown = otherGroups.slice(0, probes ? 2 : 3);
+    const groupList = shown.map((g, i) => {
+      const label = g.rows.length === 1 ? g.rows[0].file : (g.directory === "/" ? "/" : g.directory + "/");
+      return action("group:" + i, g.comm + " · " + label, `<code class="cut">${esc(pathEnd(label))}</code><small class="cut">${esc(g.comm)} · ${g.rows.length}</small>`);
+    }).join("");
+    const cards =
+      card("Programs", "program", programs.length, execs ? `${starts} started · ${failedExecs.length} failed${execs > starts + failedExecs.length ? " · " + (execs - starts - failedExecs.length) + " unknown" : ""}` : "No execve recorded",
+        `<div class="processes">${processList}</div>${executable ? '<code class="program-path">' + esc(executable) + '</code>' : ''}`,
+        failedExecs.length ? link("exec", "Failed to start · " + esc(pathEnd(failedExecs[0].file))) :
+          programs.length > 6 ? link("Programs", "All " + programs.length + " programs") : "Events by program") +
+      card("Files", "file", files.length, `${plural(counts.get("open_at") || 0, "open")} · ${written.length} with matched writes`,
+        fileList, written.length ? link("Files", "All matched writes") : files.length > 3 ? link("Files", "All " + files.length + " paths") : counts.has("write") ? "No writes matched to files" : "No writes recorded") +
+      card("Network", "network", network.length, `${plural(counts.get("connect") || 0, "connect")} · Bytes matched by PID and fd`,
+        peers || '<p class="muted">No connect events</p>', network.length ? link("Network", network.length > 2 ? "Inspect all " + network.length + " addresses" : "Inspect connections") : "") +
+      card("Failed opens", "warn", opens.failed, `${opens.succeeded} succeeded · ${opens.unknown} unknown${shown.length < otherGroups.length ? " · +" + (otherGroups.length-shown.length) + " groups" : ""}`,
+        groupList + (probes ? link("probes", plural(probes, "likely Git probe")) : "") ||
+        '<p class="muted">No confirmed failures</p>',
+        opens.failed ? '<a href="#failed-file-opens">Inspect failed file opens ' + icon("jump") + '</a>' : link("opens", "Inspect opens"));
+    if ($("answers").innerHTML !== cards) $("answers").innerHTML = cards;
+    $("answers").className = network.length ? "has-network" : "no-network";
+  }
+
+  function expand(name) {
+    modalSummary = summary;
+    const { network, programs, written, failures, files, opens, failedExecs, unmatched } = summary;
+    const describe = row => `<span>${esc(row.comm)} · PID ${esc(row.raw.pid)}<br><code>${esc(dest(row))}</code></span>
+      <span class="${row.status}">${esc(row.label)} · return ${esc(row.raw.return_value ?? "unknown")}</span>`;
+    if (name === "Programs") {
+      modal(name, (failedExecs.length ? "<h3>Failed attempts</h3>" + failedExecs.map(row =>
+        action("event:" + row.id, dest(row), describe(row))).join("") : "") +
+        "<h3>Program · recorded PIDs</h3>" + programs.map((p, i) => action("program:" + i, "Focus " + p.comm,
+          `<span>${esc(p.comm)}<br><code>${esc([...new Set(p.rows.map(r => r.raw.pid ?? "?"))].join(", "))}</code></span>
+          <b>${p.starts} starts · ${p.rows.length} events</b>`)).join(""));
+    } else if (name === "Files") {
+      const list = (items, kind) => items.map((f, i) => action(kind + ":" + i, f.file, `<code>${esc(f.file)}</code>
+        <b>${kind === "written" ? plural(f.writes, "write") + " · " + f.bytes + " B" : plural(f.opens, "open")}</b>`)).join("");
+      modal(name, `<p>Writes are matched to the last successful open by PID and descriptor. Closes, duplicates and inheritance are unobserved, so destinations are inferred.</p>
+        <h3>Matched writes · ${written.length} files</h3>${list(written, "written")}
+        ${unmatched ? action("unmatched", "Unmatched writes", `${unmatched} writes without a known destination ${icon("right")}`) : ""}
+        <h3>All paths · ${files.length}</h3>${list(files, "file")}`);
+    } else if (name === "Network") {
+      modal(name, `<p>First and last times refer to connect calls. Pending calls returned before a final result. Bytes are kernel-accepted writes matched by PID and descriptor. Reuse can change the destination, and delivery is unknown.</p>` +
+        network.map((p, i) => `<h3>${esc(p.address || "Address unknown")}</h3>
+        ${line("Connects", p.connects)}${line("Failed · pending · unknown", [p.failed, p.pending, p.unknown].join(" · "))}
+        ${line("First · last", ms(p.first) + " · " + ms(p.last))}
+        ${line("Matched writes", p.writes.length + " · " + p.bytes + " B")}
+        ${action("peer:" + i, "Inspect address", "Filter events " + icon("right"), "text")}
+        ${p.writes.length ? `<details ${p.writes.length <= 5 ? "open" : ""}><summary>Show writes</summary>${p.writes.map(row =>
+          action("event:" + row.id, ms(row.time), `${timeLabel(row)} <span>fd ${esc(row.raw.fd)} · ${row.bytes === null ? "Unknown" : row.bytes + " B"}</span>`)).join("")}</details>` : ""}`).join(""));
+    } else {
+      const groups = probe => failures.map((g, i) => g.probe === probe ? action("group:" + i, g.directory,
+        `<span>${esc(g.comm)} · <code>${esc(g.directory)}</code></span><b>${plural(g.rows.length, "failure")} ${icon("right")}</b>`) : "").join("");
+      const probes = groups(true);
+      modal("Failed file opens", `<p>${opens.failed} failed · ${opens.succeeded} succeeded · ${opens.unknown} outcome unknown</p>
+        <p>Each row groups one process name and directory. A missing file can be a routine check.</p>
+        ${action("failed", "Show all failed opens", "Show all " + opens.failed + " failures " + icon("jump"), "text")}
+        ${groups(false)}${probes ? `<details ${name === "probes" ? "open" : ""}><summary>Likely Git probes</summary>
+          <p>Only Git ENOENT results under .git are folded here. Their intent is unknown.</p>${probes}</details>` : ""}`);
+    }
+  }
+
+
+  function controlFor(row) {
+    const candidates = trace.rows.filter(r => r.kind === row.kind && r.id !== row.id && r.comm === row.comm);
+    if (row.kind === "open_at" && row.file === "/data/fixture-missing-input.txt") {
+      const control = candidates.find(r => r.raw.pid === row.raw.pid && r.status === "succeeded" && r.file === "/data/file-open-control.txt");
+      if (control) return control;
+    }
+    if (row.kind === "write" && row.address) {
+      return candidates.find(r => r.address === row.address && r.bytes === row.bytes && r.origin !== row.origin)
+        || candidates.find(r => r.address === row.address);
+    }
+    return candidates.find(r => r.status === "succeeded" && r.raw.pid === row.raw.pid)
+      || candidates.find(r => r.status === "succeeded") || candidates[0];
+  }
+
+  function detail() {
+    markSelection();
+    const row = selected;
+    const panel = $("detail");
+    if (!row) {
+      panel.innerHTML = '<p class="muted">Select an event to inspect the kernel result.</p>';
+      return;
+    }
+    const { kind, raw, label, status, comm } = row;
+    const ref = controlFor(row);
+    const target = dest(row);
+    let title = label, note = "Linux returned " + raw.return_value + ".";
+    if (status === "unknown") {
+      note = "A complete, consistent return value and errno were not recorded.";
+      if (kind === "write" && Number.isSafeInteger(raw.bytes)) note += " Recorded size " + raw.bytes + " B. Accepted bytes unknown.";
+    } else if (status === "failed") {
+      title = raw.errno === 2 ? "File not found" : label.split(": ").at(-1);
+      note = `Linux returned ${raw.return_value} · ${label}.`;
+    } else if (status === "pending") {
+      title = "Connection pending";
+      note = `Linux returned ${raw.return_value} (${label}). The final connection result is unknown.`;
+    } else if (kind === "open_at") {
+      title = "File opened";
+      note = `Linux returned descriptor ${raw.return_value}. Reads and file creation are unknown.`;
+    } else if (kind === "write") {
+      title = `${row.bytes} B written`;
+      note = row.origin ? `Destination inferred from ${nameOf(row.origin.kind)} at ${ms(row.origin.time)} on fd ${raw.fd}. Descriptor reuse and delivery are unknown.` :
+        "No matching open or connect was recorded for this PID and descriptor.";
+    } else if (kind === "execve") {
+      title = "Program started";
+      note = "Linux loaded the executable. Its exit status is unknown.";
+    }
+    const field = (key, value) => `<div><dt>${key}</dt><dd>${esc(value ?? "—")}</dd></div>`;
+    const compareRow = event => action("event:" + event.id, dest(event), `<span>${timeLabel(event)} · PID ${esc(event.raw.pid)}<br>
+      <code>${esc(dest(event))}</code></span><b class="${event.status}">${esc(event.label)}</b>`);
+    const controlLabel = kind === "open_at" && row.file === "/data/fixture-missing-input.txt" && ref?.file === "/data/file-open-control.txt" && ref.status === "succeeded" ? "Compare with control" : "Compare events";
+    panel.innerHTML = `<div class="row"><span class="eyebrow">Linux result</span>${timeLabel(row)}</div>
+      <h3 class="${status}">${esc(title)}</h3><p>${esc(note)}</p>
+      <div class="target row"><code>${esc(target)}</code>${action("copy", "Copy target", icon("copy"), "icon")}</div>
+      <dl>${field("Process", comm)}${field("PID", raw.pid)}${field("Syscall", nameOf(kind))}
+      ${raw.fd != null ? field("fd", raw.fd) : ""}${field("Return", raw.return_value)}${field("Errno", raw.errno)}</dl>
+      <div class="actions">
+      ${ref ? action("toggle-compare", controlLabel, icon("compare") + (comparing ? "Hide comparison" : controlLabel), "text") : ""}
+      ${action("toggle-json", "Original JSON", icon("code") + (jsonOpen ? "Hide JSON" : "Original JSON"), "text")}</div>
+      ${ref && comparing ? `<h3>${esc(comm)} · ${esc(nameOf(kind))}</h3>${[ref, row].sort((a,b) => a.index-b.index).map(compareRow).join("")}` : ""}
+      ${jsonOpen ? `<div class="row"><h3>Original JSON</h3>${action("copy-json", "Copy JSON", icon("copy") + "Copy", "text")}</div>
+      <pre>${esc(JSON.stringify(raw, null, 2))}</pre>` : ""}`;
+    for (const [id, open] of [["toggle-compare", comparing], ["toggle-json", jsonOpen]]) {
+      panel.querySelector(`[data-action="${id}"]`)?.setAttribute("aria-expanded", String(open));
+    }
+  }
+
+  function selectEvent(row, move = false) {
+    if (selected !== row) comparing = jsonOpen = false;
+    selected = row;
+    detail();
+    for (const button of $("rows").querySelectorAll("button")) {
+      button.tabIndex = Number(button.dataset.row) === row?.id || (!row && !button.previousElementSibling) ? 0 : -1;
+      button.setAttribute("aria-pressed", String(Number(button.dataset.row) === row?.id));
+    }
+    if (move && row) {
+      $("announcement").textContent = `${ms(row.time)}, ${nameOf(row.kind)}, ${row.label}, ${dest(row)}`;
+      $("detail").focus({ preventScroll: true });
+      $("detail").scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function table({ reveal = false, focus = false } = {}) {
+    const query = $("query").value.trim().toLowerCase();
+    const process = $("process").value, kind = $("kind").value;
+    const active = query || outcome || process || kind || subset || range;
+    filtered = trace.rows.filter(row => (!subset || subset.matches(row)) &&
+      (!process || row.comm === process) && (!kind || row.kind === kind) &&
+      (!outcome || row.status === outcome) &&
+      (!range || (row.time !== null && row.time >= range[0] && row.time <= range[1])) &&
+      (!query || [row.comm, row.raw.pid, row.raw.fd, row.label, dest(row), nameOf(row.kind), row.raw.errno, row.raw.return_value]
+        .join(" ").toLowerCase().includes(query)));
+    if (!filtered.includes(selected)) {
+      selected = following ? filtered.findLast(r => r.index < source.progress.emitted) : filtered[0];
+      comparing = jsonOpen = false;
+    }
+    if (reveal && selected) page = Math.floor(filtered.indexOf(selected) / pageSize);
+    page = Math.min(page, Math.max(0, Math.ceil(filtered.length / pageSize) - 1));
+    const start = page * pageSize;
+    const visible = filtered.slice(start, start + pageSize);
+    $("matches").textContent = active ? filtered.length + " / " + trace.rows.length : filtered.length;
+    $("scope").hidden = !active;
+    $("scope").querySelector("span").textContent = [
+      subset?.label, process, kind && nameOf(kind), outcome,
+      range ? range.map(ms).join(" to ") : "", query && `“${query}”`
+    ].filter(Boolean).join(" · ");
+    for (const button of $("results").querySelectorAll("button")) {
+      button.setAttribute("aria-pressed", String(button.dataset.result === outcome));
+    }
+    const cells = visible.map((row, i) => {
+      const { id, status, comm, label } = row;
+      const symbol = status === "succeeded" ? "ok" : status === "failed" ? "failed" : "info";
+      const result = status === "failed" ? label.split(" (")[0] : status === "pending" ? "Pending" : status === "unknown" ? "Unknown" : label;
+      return `<button class="columns" tabindex="${row === selected || (!selected && !i) ? 0 : -1}" data-row="${id}" aria-pressed="${row === selected}" title="${esc(dest(row) + ' · ' + label)}">
+        ${timeLabel(row)}<span class="cut">${esc(comm)}</span><span class="cut">${esc(nameOf(row.kind))}</span>
+        <code class="cut">${esc(dest(row))}</code><span class="inline ${status}">${icon(symbol)}<span class="cut">${esc(result)}</span></span></button>`;
+    }).join("") || '<p class="empty">No events match this view.</p>';
+    if ($("rows").innerHTML !== cells) $("rows").innerHTML = cells;
+    $("page").textContent = `${start + 1}–${start + visible.length} of ${filtered.length}`;
+    $("page").parentElement.hidden = filtered.length <= pageSize;
+    $("prev").disabled = page === 0;
+    $("next").disabled = start + pageSize >= filtered.length;
+    const list = $("rows");
+    if (reveal) {
+      const current = list.querySelector('[aria-pressed="true"]');
+      list.scrollTop = current ? current.offsetTop - list.offsetTop - current.offsetHeight : 0;
+    }
+    detail();
+    if (focus) {
+      $("events").focus({ preventScroll:true });
+      $("events").scrollIntoView({ block:"start" });
+    }
+  }
+
+  function reset() {
+    $("query").value = $("kind").value = $("process").value = outcome = "";
+    page = 0;
+    subset = range = null;
+    following = false;
+  }
+
+  function inspect(id, index) {
+    const data = $("modal").open && modalSummary ? modalSummary : summary;
+    $("modal").close();
+    const priorRange = range;
+    const priorProcess = $("process").value;
+    reset();
+    if (id === "lane") {
+      range = priorRange;
+      $("process").value = priorProcess;
+    }
+    selected = null;
+    const { programs, network, files, written, failures } = data;
+    if (id === "event") {
+      selected = trace.rows[index];
+      if (selected?.comm === priorProcess) $("process").value = priorProcess;
+      if (priorRange && selected?.time >= priorRange[0] && selected?.time <= priorRange[1]) range = priorRange;
+    }
+    if (id === "program") $("process").value = programs[index].comm;
+    if (id === "lane") $("kind").value = lanes[index];
+    if (id === "peer") subset = { matches:r => r.address === network[index].address && (r.kind === "connect" || r.origin?.kind === "connect"), label: network[index].address || "Address unknown" };
+    if (id === "file" || id === "written") {
+      const file = (id === "file" ? files : written)[index];
+      subset = { matches:r => r.file === file.file && ["write","open_at"].includes(r.kind), label: file.file };
+      if (id === "written") $("kind").value = "write";
+    }
+    if (id === "group") {
+      const g = failures[index];
+      subset = { matches:r => r.comm === g.comm && r.directory === g.directory && r.probe === g.probe, label:g.comm + " · " + g.directory };
+    }
+    if (id === "exec") subset = { matches:r => r.kind === "execve" && r.status === "failed", label:"Failed starts" };
+    if (id === "unmatched") subset = { matches:r => r.kind === "write" && !r.origin, label:"Unmatched writes" };
+    if (id === "failed" || id === "opens") $("kind").value = "open_at";
+    if (id === "failed") outcome = "failed";
+    table({ reveal:true, focus:true });
+    draw();
+  }
+
+  function compareCaptures() {
+    const other = summarize(comparison.trace.rows);
+    const a = summary.network, b = other.network;
+    const addresses = [...new Set([...a, ...b].map(peer => peer.address))];
+    const grid = (key, first, second) => `<div class="grid${typeof first === "number" && first !== second ? " changed" : ""}"><span>${esc(key)}</span><b>${esc(first)}</b><b>${esc(second)}</b></div>`;
+    modal("Compare captures", `<p>${esc(source.name)} → ${esc(comparison.name)}</p>
+      ${comparison.skipped ? `<p>Second file skipped ${comparison.skipped} unreadable lines.</p>` : ""}
+      ${grid("Connect attempts", "Current", "Second")}
+      ${addresses.map(addr => grid(addr || "Address unknown", a.find(p => p.address === addr)?.connects ?? 0,
+        b.find(p => p.address === addr)?.connects ?? 0)).join("")}
+      ${addresses.length ? grid("Matched writes", "Bytes", "Bytes") : ""}
+      ${addresses.map(addr => grid(addr || "Address unknown", a.find(p => p.address === addr)?.bytes ?? 0,
+        b.find(p => p.address === addr)?.bytes ?? 0)).join("")}
+      <h3>${source.omitted || source.focusComm ? "Displayed records" : "Whole capture"}</h3>${grid("Events", trace.rows.length, comparison.trace.rows.length)}
+      ${grid("Failed opens", summary.opens.failed, other.opens.failed)}
+      ${grid("Duration", trace.duration + " ms", comparison.trace.duration + " ms")}
+      ${healthLabels.map(([key,label]) => grid(label, trace.metrics.get(key) ?? "—", comparison.trace.metrics.get(key) ?? "—")).join("")}
+      <p>Only recorded calls are counted. The second file stays in this browser.</p>
+      ${action("replace", "Choose another capture", "Choose another capture", "text")}`);
+  }
+
+
+  const canvas = $("points");
+  const bounds = () => range || [0, trace.duration];
+  const fraction = t => (t - bounds()[0]) / (bounds()[1] - bounds()[0] || 1);
+  const xTime = x => Math.round(bounds()[0] + Math.max(0, Math.min(1, x / canvas.clientWidth)) * (bounds()[1] - bounds()[0]));
+
+  function draw() {
+    if (!trace) return;
+    const { rows, duration } = trace;
+    const [from, to] = bounds();
+    const counts = new Map();
+    const focus = $("process").value;
+    const points = rows.filter(r => r.time !== null && r.time >= from && r.time <= to && (!focus || focus === r.comm));
+    for (const r of points) counts.set(r.kind, (counts.get(r.kind) || 0) + 1);
+    lanes = [...new Set(["execve", "open_at", "connect", "write", ...summary.counts.keys()])];
+    const laneButtons = lanes.map((kind, i) => action("lane:" + i, "Inspect " + nameOf(kind),
+      `${esc(nameOf(kind))}<b>${counts.get(kind) || 0}</b>`)).join("");
+    if ($("lanes").innerHTML !== laneButtons) $("lanes").innerHTML = laneButtons;
+    const width = canvas.clientWidth, height = canvas.clientHeight;
+    const ratio = window.devicePixelRatio || 1;
+    canvas.width = width * ratio;
+    canvas.height = height * ratio;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(ratio, ratio);
+    const ticks = new Set();
+    const divisions = width < 360 ? 2 : width < 660 ? 4 : 8;
+    for (let i = 0; i <= divisions; i++) ticks.add(Math.round(from + (to - from) * i / divisions));
+    $("ticks").innerHTML = [...ticks].map(t => `<span style="left:${fraction(t)*100}%">${t} ms</span>`).join("");
+    ctx.fillStyle = "#263247";
+    for (const t of ticks) ctx.fillRect(Math.floor(width * fraction(t)), 0, 1, height);
+    for (const i of lanes.keys()) ctx.fillRect(0, i * 26 + 13, width, 1);
+    let last = 0;
+    for (const row of points) last = Math.max(last, row.time);
+    const idle = $("idle");
+    idle.hidden = !points.length || focus || range || width * (1 - fraction(last)) < 285 || last > duration * .6;
+    if (!idle.hidden) {
+      idle.style.left = (1 + fraction(last)) * 50 + "%";
+      idle.textContent = `No syscalls after ${ms(last)}`;
+    }
+    for (const failures of [false, true]) {
+      for (const row of points) {
+        if ((row.status === "failed") !== failures) continue;
+        const x = Math.max(4, Math.min(width - 4, width * fraction(row.time)));
+        const y = lanes.indexOf(row.kind) * 26 + 13;
+        ctx.fillStyle = failures ? "#ffab78" : "#7ebaff";
+        ctx.strokeStyle = "#aac7eb";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        if (failures) {
+          ctx.moveTo(x, y-5); ctx.lineTo(x+5,y); ctx.lineTo(x,y+5); ctx.lineTo(x-5,y); ctx.closePath();
+        } else ctx.arc(x, y, 3.6, 0, Math.PI * 2);
+        if (failures || row.status === "succeeded") ctx.fill();
+        else ctx.stroke();
+      }
+    }
+    $("fit").hidden = !range && (!last || last >= duration);
+    $("fit").innerHTML = icon("zoom") + (range ? "Full session" : "Fit activity");
+    $("range").disabled = !duration;
+    $("range").textContent = range ? "Edit range" : "Select range";
+    $("plot").dataset.last = last;
+    const missing = rows.filter(r => r.time === null).length;
+    const notes = [
+      focus && "Timeline · " + focus,
+      range && "Selected range · " + ms(from) + " to " + ms(to) + " · " + plural(points.length, "event"),
+      missing && plural(missing, "event") + " without time",
+      source.omitted && "Live window · " + source.omitted + " earlier records omitted",
+      source.focusComm && "CLI process filter · " + source.focusComm
+    ].filter(Boolean);
+    $("window").hidden = !notes.length;
+    $("window").textContent = notes.join(" · ");
+    markSelection();
+    updateCursor();
+  }
+
+  function markSelection() {
+    const marker = $("selected-point");
+    const focus = $("process").value;
+    marker.hidden = !selected || selected.time === null || (focus && focus !== selected.comm) ||
+      fraction(selected.time) < 0 || fraction(selected.time) > 1;
+    if (marker.hidden) return;
+    marker.style.left = Math.max(4, Math.min(canvas.clientWidth - 4, fraction(selected.time) * canvas.clientWidth)) + "px";
+    marker.style.top = (lanes.indexOf(selected.kind) * 26 + 13) + "px";
+    marker.className = selected.status;
+  }
+
+  function updateCursor() {
+    const t = scrubbing ? Number($("scrub").value) : source.replay?.positionMs ?? 0;
+    const position = fraction(t);
+    $("cursor").hidden = source.mode !== "replay" || position < 0 || position > 1;
+    $("cursor").style.left = position * 100 + "%";
+    if (!scrubbing) $("scrub").value = t;
+    $("elapsed").textContent = `${ms(t)} / ${trace.duration} ms`;
+  }
+
+  function nearby(x, y) {
+    const lane = lanes[Math.floor(y / 26)];
+    let best, distance = 9;
+    for (const row of trace.rows) {
+      if ($("process").value && row.comm !== $("process").value) continue;
+      if (row.kind !== lane || row.time === null || fraction(row.time) < 0 || fraction(row.time) > 1) continue;
+      const gap = Math.abs(x - fraction(row.time) * canvas.clientWidth);
+      if (gap < distance || (gap === distance && row.status === "failed")) {
+        best = row;
+        distance = gap;
+      }
+    }
+    return best;
+  }
+
+  function zoom(from, to) {
+    range = to > from ? [from, to] : null;
+    page = 0;
+    following = false;
+    draw();
+    table({ reveal:true });
+    if (range && source.mode === "replay") send("seek", { value:from });
+  }
+
+  canvas.onpointerdown = e => {
+    canvas.setPointerCapture(e.pointerId);
+    drag = e.offsetX;
+    $("tooltip").hidden = true;
+  };
+  canvas.onpointermove = e => {
+    const x = e.offsetX;
+    const brush = $("brush"), tip = $("tooltip");
+    if (drag !== null) {
+      brush.hidden = false;
+      brush.style.left = Math.min(drag, x) + "px";
+      brush.style.width = Math.abs(drag - x) + "px";
+      return;
+    }
+    const row = nearby(x, e.offsetY);
+    tip.hidden = false;
+    tip.style.left = Math.max(0, Math.min(x+8, canvas.clientWidth-320)) + "px";
+    tip.style.top = e.offsetY+11 + "px";
+    tip.textContent = row ? `${ms(row.time)} · ${row.comm} · ${nameOf(row.kind)} · ${dest(row)} · ${row.label} · ${stamp(captureTime(row.raw))}` :
+      `${ms(xTime(x))} · Drag to zoom`;
+  };
+  canvas.onpointerleave = () => { $("tooltip").hidden = true; };
+  canvas.onpointercancel = () => { drag = null; $("brush").hidden = true; };
+  canvas.onpointerup = e => {
+    if (drag === null) return;
+    const a = drag, x = e.offsetX;
+    canvas.onpointercancel();
+    if (Math.abs(a-x) > 5) {
+      zoom(xTime(Math.min(a,x)), xTime(Math.max(a,x)));
+      return;
+    }
+    const row = nearby(x, e.offsetY);
+    following = false;
+    if (row) {
+      if (!filtered.includes(row)) {
+        outcome = $("kind").value = $("query").value = "";
+        subset = null;
+      }
+      selected = row;
+      table({ reveal:true });
+      draw();
+      selectEvent(row, true);
+    }
+    if (source.mode === "replay") send("seek", { value:row?.time ?? xTime(x) });
+  };
+  $("fit").onclick = () => zoom(0, range ? 0 : Number($("plot").dataset.last));
+  $("range").onclick = () => {
+    const field = (name, value) => `<label>${name} (ms)<input required type="number" min="0" max="${trace.duration}" value="${value}"></label>`;
+    modal("Select range", `<p>Drag on the timeline or enter a range. This filters events and seeks replay to the start.</p>
+      <form><div class="row">${field("Start", bounds()[0])}${field("End", bounds()[1])}</div>
+      <p role="alert"></p><button>Apply range</button></form>`);
+    $("body").querySelector("form").onsubmit = e => {
+      e.preventDefault();
+      const [a,b] = [...e.target.querySelectorAll("input")].map(el => el.valueAsNumber);
+      if (b <= a) {
+        e.target.querySelector("p").textContent = "End must be after start.";
+        return;
+      }
+      $("modal").close();
+      zoom(a,b);
+    };
+  };
+
+  function updatePosition(state) {
+    Object.assign(source, state);
+    const { mode, replay, tracerEnded, exitCode } = source;
+    const playing = replay?.supported && !replay.paused && !replay.ended;
+    const label = mode === "report" ? "Offline report" : mode === "live" ?
+      (tracerEnded ? exitCode === 0 ? "Capture ended" : "Capture stopped" : "Live · connected") :
+      playing ? "Playing" : replay.ended ? "Finished" : "Paused";
+    if ($("status").textContent !== label) $("status").textContent = label;
+    $("library").hidden = mode === "report" || (mode === "live" && !tracerEnded) || !source.library.length;
+    $("transport").hidden = mode !== "replay";
+    if (mode === "live") {
+      const diag = [source.intelligence && JSON.stringify(source.intelligence, null, 2), source.diagnostics].filter(Boolean).join("\n");
+      $("diagnostics").hidden = !diag;
+      $("diagnostics").querySelector("pre").textContent = diag;
+      showHealth();
+    }
+    if (mode !== "replay") return;
+    $("play").setAttribute("aria-label", playing ? "Pause" : "Play");
+    $("play").title = playing ? "Pause" : "Play";
+    $("play").innerHTML = icon(playing ? "pause" : "play");
+    $("backward").disabled = source.progress.emitted === 0;
+    $("step").disabled = replay.ended;
+    const speed = $("speed");
+    const rate = replay.intervalMs ? "interval" : String(replay.speed);
+    if (speed.value !== rate) {
+      const rates = new Set([.1, .25, .5, 1, 2, 4, 8, replay.speed]);
+      speed.innerHTML = (replay.intervalMs ? option("interval", replay.intervalMs + " ms/record") : "") +
+        [...rates].sort((a,b) => a-b).map(r => option(r, r + "×")).join("");
+      speed.value = rate;
+    }
+    updateCursor();
+    if (following) {
+      const current = filtered.findLast(r => r.index < source.progress.emitted);
+      if (selected !== current) {
+        const nextPage = Math.floor(filtered.indexOf(current) / pageSize);
+        if (current && nextPage !== page) {
+          page = nextPage;
+          table();
+        }
+        selectEvent(current);
+        const active = $("rows").querySelector('[aria-pressed="true"]');
+        if (active) $("rows").scrollTop = active.offsetTop - $("rows").offsetTop - active.offsetHeight;
+      }
+    }
+  }
+
+  function render(payload, fresh) {
+    // Live updates replace rows in batches. Keep keyboard focus on the same
+    // action when that action still exists, including during SSE reconnect.
+    const active = document.activeElement;
+    const restore = !fresh && active?.dataset;
+    const activeRow = restore && active.dataset.row;
+    const activeAction = restore && active.dataset.action;
+    source = payload;
+    trace = analyzeCapture(payload.records);
+    summary = summarize(trace.rows);
+    const { rows, start, duration } = trace;
+    $("name").textContent = source.name;
+    document.title = source.name + " · ebpf-tracker";
+    $("metadata").innerHTML = `<span>${icon("clock")}${stamp(start)}</span>
+      <span>${icon("activity")}${start === null ? "Duration unknown" : duration + " ms"}</span><span>${plural(rows.length,"event")}</span>
+      <span>${plural(summary.counts.get("write") || 0, "write")}</span>
+      ${source.omitted ? '<span class="windowed failed">Live window · ' + source.omitted + ' earlier records omitted</span>' : ""}
+      ${source.focusComm ? '<span class="windowed">CLI filter · ' + esc(source.focusComm) + '</span>' : ""}`;
+    $("scrub").max = duration;
+    $("scrub").disabled = !duration;
+    setOptions($("kind"), option("", "All syscalls") + [...new Set(["execve", "open_at", "connect", "write", ...summary.counts.keys()])].map(k => option(k, nameOf(k))).join(""));
+    setOptions($("process"), option("", "All processes") + summary.programs.map(p => option(p.comm, p.comm)).join(""));
+    if (fresh) {
+      if ($("modal").open) $("modal").close();
+      modalSummary = null;
+      reset();
+      comparison = null;
+      comparing = jsonOpen = false;
+      $("diagnostics").hidden = true;
+      if (source.initialFocus && summary.programs.some(p => p.comm === source.initialFocus)) $("process").value = source.initialFocus;
+      // Lead with a failed start, repeated writes or a matched file write.
+      // No request attribution is inferred from proximity or equal lengths.
+      const pair = summary.network.find(p => p.connects === 2 && p.writes.length === 2 &&
+        p.writes[0].bytes > 0 && p.writes[0].bytes === p.writes[1].bytes && p.writes[0].origin !== p.writes[1].origin);
+      selected = rows.find(row => row.kind === "execve" && row.status === "failed") ||
+        pair?.writes[0] || summary.written[0]?.rows.find(r => r.kind === "write" && r.bytes > 0) ||
+        rows.find(row => row.kind === "open_at" && row.status === "failed" && !row.probe) ||
+        rows.find(row => row.status === "failed") || rows[0];
+    } else {
+      selected = rows.find(r => r.raw === selected?.raw) || (source.mode === "replay" ? rows[selected?.id] : null);
+    }
+    showHealth();
+    overview();
+    draw();
+    table({ reveal:fresh });
+    updatePosition(payload);
+    if (fresh && isFailureLink()) inspect("failed");
+    if (restore && !active.isConnected) {
+      if (activeRow) $("rows").querySelector(`[data-row="${activeRow}"]`)?.focus({ preventScroll:true });
+      if (activeAction) document.querySelector(`[data-action="${activeAction}"]`)?.focus({ preventScroll:true });
+    }
+  }
+
+
+  function notify(message) {
+    $("notice").textContent = message;
+    $("notice").hidden = !message;
+  }
+
+  async function send(action, extra = {}) {
+    try {
+      const response = await fetch("/control", {
+        method:"POST", headers:{ "Content-Type":"application/json" },
+        body: JSON.stringify({ action, ...extra })
+      });
+      const result = await response.json();
+      if (!result.ok) throw new Error(result.message);
+    } catch (error) {
+      notify("Control failed · " + error.message);
+    }
+  }
+
+  for (const id of ["restart", "backward", "play", "step"]) {
+    $(id).onclick = () => {
+      const { replay } = source;
+      const pause = id === "play" && !replay.paused && !replay.ended;
+      following = !pause;
+      send(pause ? "pause" : id, { count:1 });
+    };
+  }
+  $("speed").onchange = e => send("set_speed", { value:Number(e.target.value) });
+  $("scrub").oninput = () => { scrubbing = true; updateCursor(); };
+  $("scrub").onchange = e => {
+    scrubbing = false;
+    following = true;
+    send("seek", { value:Number(e.target.value) });
+  };
+  $("rows").onclick = e => {
+    const button = e.target.closest("button");
+    if (button) {
+      following = false;
+      selectEvent(trace.rows[Number(button.dataset.row)], window.innerWidth <= 900);
+      $("announcement").textContent = selected.label + " · " + dest(selected);
+    }
+  };
+  $("rows").onkeydown = e => {
+    if (!["ArrowDown","ArrowUp"].includes(e.key)) return;
+    const target = e.key === "ArrowDown" ? e.target.nextElementSibling : e.target.previousElementSibling;
+    if (target) { e.preventDefault(); target.focus(); following = false; selectEvent(trace.rows[Number(target.dataset.row)]); $("announcement").textContent = selected.label + " · " + dest(selected); }
+  };
+  function refilter() {
+    following = false;
+    page = 0;
+    selected = null;
+    table({ reveal:true });
+    $("announcement").textContent = plural(filtered.length, "matching event");
+  }
+  $("process").onchange = () => { draw(); refilter(); };
+  $("kind").onchange = $("query").oninput = refilter;
+  $("results").onclick = e => {
+    const button = e.target.closest("button");
+    if (!button) return;
+    outcome = button.dataset.result;
+    refilter();
+  };
+  $("reset").onclick = () => { reset(); draw(); refilter(); };
+  for (const id of ["prev","next"]) $(id).onclick = () => {
+    page += id === "next" ? 1 : -1;
+    selected = filtered[page*pageSize];
+    table({ reveal:true });
+    $("rows").querySelector("button")?.focus();
+  };
+  $("health").onclick = healthPanel;
+  $("dismiss").onclick = () => $("modal").close();
+  $("library").onclick = () => {
+    modal("Replay library", source.library.map((entry,i) => action("load:" + i, entry.title,
+      `<span>${esc(entry.title)}<br><span class="muted">${esc(entry.detail)}</span></span>${icon("right")}`)).join(""));
+  };
+  $("compare").onclick = () => comparison ? compareCaptures() : $("second").click();
+  $("second").onchange = async e => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    const current = source;
+    try {
+      const { records, skipped } = parseCapture(await file.text());
+      if (current !== source) return;
+      if (!records.length) throw new Error("No trace records in this file.");
+      comparison = { name:file.name, trace:analyzeCapture(records), skipped };
+      compareCaptures();
+    } catch (error) {
+      modal("Cannot compare captures", `<p>${esc(error.message)}</p>`);
+    }
+  };
+  document.addEventListener("click", async e => {
+    if (e.target.closest('a[href="#failed-file-opens"]')) {
+      e.preventDefault();
+      history.replaceState(null, "", "#failed-file-opens");
+      inspect("failed");
+      return;
+    }
+    const button = e.target.closest("[data-action]");
+    if (!button) return;
+    const [id, index] = button.dataset.action.split(":");
+    if (["Programs","Files","Network","Failed opens","probes"].includes(id)) expand(id);
+    else if (id === "replace") $("second").click();
+    else if (id === "load") {
+      $("modal").close();
+      if (location.hash) history.replaceState(null,"",location.pathname);
+      send("load_library_entry", { id:source.library[index].id });
+    } else if (id === "toggle-compare" || id === "toggle-json") {
+      if (id === "toggle-compare") comparing = !comparing;
+      else jsonOpen = !jsonOpen;
+      detail();
+      $("detail").querySelector(`[data-action="${id}"]`).focus();
+    } else if (id === "copy" || id === "copy-json") {
+      const value = id === "copy" ? dest(selected) : JSON.stringify(selected.raw, null, 2);
+      try {
+        await navigator.clipboard.writeText(value);
+        $("announcement").textContent = "Copied";
+        const original = button.innerHTML;
+        button.textContent = "Copied";
+        setTimeout(() => { button.innerHTML = original; }, 1400);
+      } catch {
+        modal("Copy manually", `<pre>${esc(value)}</pre>`);
+      }
+    } else inspect(id, Number(index));
+  });
+  window.addEventListener("resize", draw);
+  window.addEventListener("hashchange", () => { if (trace && isFailureLink()) inspect("failed"); });
+  if (report) {
+    render(report, true);
+    return;
+  }
+  const stream = new EventSource("/events");
+  stream.addEventListener("capture", message => {
+    notify("");
+    const next = JSON.parse(message.data);
+    render(next, !source || source.generation !== next.generation);
+  });
+  stream.addEventListener("position", e => updatePosition(JSON.parse(e.data)));
+  stream.addEventListener("diagnostics", e => updatePosition({ diagnostics:JSON.parse(e.data) }));
+  let pending;
+  stream.addEventListener("record", e => {
+    const { event, omitted } = JSON.parse(e.data);
+    source.records.push(event);
+    if (omitted > source.omitted) source.records.splice(0, omitted - source.omitted);
+    source.omitted = omitted;
+    pending ??= setTimeout(() => {
+      pending = null;
+      if (source.mode === "live") render(source, false);
+    }, 180);
+  });
+  stream.addEventListener("error", () => {
+    if (source?.mode === "live") $("status").textContent = "Reconnecting";
+    notify("Viewer disconnected. Retrying…");
+  });
+}
+
+module.exports = {
+  createState, handleTraceRecord, buildSnapshot, clearTraceState, openOutcome,
+  renderHtml, analyzeCapture, summarize, parseCapture, beginSource
+};

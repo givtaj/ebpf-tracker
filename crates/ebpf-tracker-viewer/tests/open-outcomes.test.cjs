@@ -60,98 +60,91 @@ test("failure evidence survives subsequent activity, stays bounded, and resets o
   assert.deepEqual(buildSnapshot(state).recentOpenFailures, []);
 });
 
-// Execute the actual inline UI script with a minimal DOM surface. This checks
-// the rendered failure evidence and escaping without a browser dependency.
-function browser() {
-  const elements = new Map();
-  const callbacks = new Map();
+// Exercise the actual inline script. Its replay dataset is stable during seeks,
+// while the bounded /snapshot contract follows the cursor (tested above).
+function browser(report) {
+  const elements = new Map(), callbacks = new Map();
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
-      innerHTML: "", textContent: "", value: "1", style: { setProperty() {} },
-      classList: { toggle() {} }, addEventListener() {}, setAttribute() {}, removeAttribute() {},
-      querySelector() { return null; }, getContext() { return { setTransform() {}, clearRect() {} }; }
+      innerHTML: "", textContent: "", value: "", style: {}, dataset: {},
+      clientWidth: 900, clientHeight: 104, parentElement: {},
+      querySelector: key => element(id + " " + key),
+      querySelectorAll: () => [], setAttribute() {}, addEventListener() {},
+      getContext: () => ({
+        scale() {}, fillRect() {}, beginPath() {}, arc() {}, fill() {}, stroke() {},
+        moveTo() {}, lineTo() {}, closePath() {}
+      })
     });
     return elements.get(id);
   }
   const context = vm.createContext({
-    document: { getElementById: element },
-    window: { innerWidth: 1024, innerHeight: 768, devicePixelRatio: 1, addEventListener() {},
-      matchMedia() { return { matches: true, addEventListener() {} }; } },
-    EventSource: class { addEventListener(name, handler) { callbacks.set(name, handler); } },
-    requestAnimationFrame() {}, console
+    document: { getElementById: element, addEventListener() {} },
+    window: { addEventListener() {} }, location: { hash: "" },
+    EventSource: class { addEventListener(name, handler) { callbacks.set(name, handler); } }
   });
-  const script = renderHtml().match(/<script>([\s\S]*?)<\/script>/)[1];
+  const html = renderHtml(report);
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
   vm.runInContext(script, context);
-  return { element, show(snapshot) { callbacks.get("snapshot")({ data: JSON.stringify(snapshot) }); } };
+  let generation = 0;
+  return { element, html, callbacks, show(records) {
+    const data = { records, mode:"replay", name:"capture", generation:++generation,
+      replay:{ supported:true, ended:true, speed:1 }, progress:{ emitted:records.length },
+      library:[], skipped:0 };
+    callbacks.get("capture")({ data:JSON.stringify(data) });
+  } };
 }
 
-test("the bundled walkthrough leads to the failure and clears its link when rewound", () => {
-  const state = createState();
-  state.mode = "replay";
+test("the walkthrough selects the failed open, shows the control, and clears on source change", () => {
   const file = path.join(__dirname, "../demo-library/axum-missing-file.jsonl");
-  for (const line of readFileSync(file, "utf8").trim().split(/\r?\n/)) {
-    record(state, JSON.parse(line));
+  const records = readFileSync(file, "utf8").trim().split(/\r?\n/).map(JSON.parse);
+  const ui = browser();
+  ui.show(records);
+  assert.equal(ui.element("status").textContent, "Finished");
+  assert.match(ui.element("answers").innerHTML, /Inspect failed file opens/);
+  assert.match(ui.element("detail").innerHTML, /fixture-missing-input\.txt/);
+  assert.match(ui.element("detail").innerHTML, /Compare with control/);
+  assert.match(ui.element("rows").innerHTML, /file-open-control\.txt/);
+  ui.show([]);
+  assert.doesNotMatch(ui.element("answers").innerHTML, /Inspect failed file opens/);
+});
+
+test("replay and a standalone report escape paths and preserve full kernel evidence", () => {
+  const file = '/data/<img src=x onerror="alert(1)">.txt';
+  const records = [open({ file, comm: "<script>alert(2)</script>", return_value:-2, errno:2 }),
+    open({ return_value:0, errno:0 }), open()];
+  const replay = browser();
+  replay.show(records);
+  const report = browser({ records, mode:"report", name:"</script><img src=x>", skipped:0 });
+  assert.equal(report.callbacks.size, 0);
+  assert.equal(report.html.match(/<\/script>/g).length, 1);
+  assert.equal(report.element("transport").hidden, true);
+  for (const ui of [replay, report]) {
+    const detail = ui.element("detail").innerHTML;
+    assert.match(detail, /ENOENT \(2\): No such file or directory/);
+    assert.match(detail, /PID<\/dt><dd>42/);
+    assert.match(detail, /Return<\/dt><dd>-2/);
+    assert.ok(detail.includes('/data/&lt;img src=x onerror=&quot;alert(1)&quot;&gt;.txt'));
+    assert.ok(detail.includes("&lt;script&gt;alert(2)&lt;/script&gt;"));
+    for (const id of ["detail", "rows", "answers"]) assert.doesNotMatch(ui.element(id).innerHTML, /<img|<script/);
+    assert.match(ui.element("answers").innerHTML, /1 succeeded · 1 unknown/);
+    assert.match(ui.element("rows").innerHTML, /Unknown/);
   }
-  const ui = browser();
-  ui.show(buildSnapshot(state));
-  assert.equal(ui.element("source-label").textContent, "Saved trace replay");
-  assert.equal(ui.element("story-signal").textContent, "1 failed file open");
-  assert.equal(ui.element("story-failure-link").hidden, false);
-  assert.match(ui.element("open-failures").innerHTML, /fixture-missing-input\.txt/);
-  assert.match(ui.element("recent-events").innerHTML, /file-open-control\.txt — opened/);
-  clearTraceState(state);
-  ui.show(buildSnapshot(state));
-  assert.equal(ui.element("story-failure-link").hidden, true);
 });
 
-test("replay UI shows full path, process, error, legacy unknown count and escaped untrusted text", () => {
-  const state = createState();
-  const maliciousPath = '/data/<img src=x onerror="alert(1)">.txt';
-  record(state, open({ file: maliciousPath, comm: '<script>alert(2)</script>', return_value: -2, errno: 2 }));
-  record(state, open({ return_value: 0, errno: 0 }));
-  record(state, open());
-  const ui = browser();
-  ui.show(buildSnapshot(state));
-  const failures = ui.element("open-failures").innerHTML;
-  assert.match(failures, /ENOENT \(2\): No such file or directory/);
-  assert.match(failures, /pid 42/);
-  assert.match(failures, /return -2/);
-  assert.match(failures, /No such file or directory<br>&lt;script&gt;alert\(2\)&lt;\/script&gt; pid 42/);
-  assert.match(failures, /class="open-failure-detail"/);
-  assert.match(renderHtml(), /#open-failures \.open-failure-detail\s*\{\s*min-width: 0;\s*overflow-wrap: anywhere;/);
-  assert.ok(failures.includes('/data/&lt;img src=x onerror=&quot;alert(1)&quot;&gt;.txt'));
-  assert.ok(failures.includes('&lt;script&gt;alert(2)&lt;/script&gt;'));
-  assert.equal(failures.includes("<img"), false);
-  assert.equal(failures.includes("<script"), false);
-  assert.equal(ui.element("open-outcome-summary").textContent, "1 failed · 1 succeeded · 1 outcome unknown");
-  assert.match(ui.element("recent-events").innerHTML, /attempt \(outcome unknown\)/);
-  clearTraceState(state);
-  record(state, open());
-  ui.show(buildSnapshot(state));
-  assert.equal(ui.element("open-outcome-summary").textContent, "0 failed · 0 succeeded · 1 outcome unknown");
-  assert.match(ui.element("open-failures").innerHTML, /unknown outcomes are not counted as successful/);
-});
-
-test("session journey never turns a failed or unknown open into a read", () => {
+test("an open result never implies a read or a file creation", () => {
   const ui = browser();
   for (const [fields, expected] of [
-    [{ return_value: -2, errno: 2 }, /failed: ENOENT \(2\)/],
-    [{ return_value: 7, errno: 0 }, /opened \(fd 7\)/],
-    [{}, /attempt: unknown/],
+    [{ return_value:-2, errno:2 }, /File not found/],
+    [{ return_value:7, errno:0 }, /descriptor 7/],
+    [{}, /Outcome unknown/]
   ]) {
-    const state = createState();
-    record(state, open({ file: "/data/templates/input.txt", ...fields }));
-    ui.show(buildSnapshot(state));
-    const journey = ui.element("trace-map").innerHTML;
-    assert.match(journey, expected);
-    assert.doesNotMatch(journey, /template read|input read|artifact open/);
-    assert.match(ui.element("story-signal-detail").textContent, /open attempts/);
+    ui.show([open({ file:"/data/result.html", ...fields })]);
+    assert.match(ui.element("detail").innerHTML, expected);
+    assert.doesNotMatch(ui.element("detail").innerHTML, /template read|input read|file created/);
+    assert.match(ui.element("answers").innerHTML, /0 with matched writes/);
   }
-  const state = createState();
-  record(state, open({ file: "/data/result.html", return_value: -2, errno: 2 }));
-  ui.show(buildSnapshot(state));
-  assert.match(ui.element("story-outcome-detail").textContent, /creation is not established/);
 });
+
 
 test("a connect shows where it went when the record says so, escaped, and its descriptor otherwise", () => {
   const state = createState();
@@ -171,9 +164,9 @@ test("a connect shows where it went when the record says so, escaped, and its de
     "axum-fixture connect fd=9"
   ]);
   const ui = browser();
-  ui.show(buildSnapshot(state));
-  const shown = ui.element("recent-events").innerHTML;
-  assert.ok(shown.includes("axum-fixture connect 127.0.0.1:5432"));
+  ui.show(state.records);
+  const shown = ui.element("rows").innerHTML;
+  assert.ok(shown.includes("127.0.0.1:5432"));
   assert.ok(shown.includes('unix:/run/&lt;img src=x onerror=&quot;alert(1)&quot;&gt;'));
   assert.equal(shown.includes("<img"), false);
 });
