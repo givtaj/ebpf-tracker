@@ -14,6 +14,10 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ### Trace reading redesign
 
+- 2026-12-14 | Rebuild the viewer, report and website around the investigation, verify browser behavior and refresh handoff | Codex | Running | Viewer, site and review gallery
+- 2026-12-14 | Develop the website’s new interactive vector trace illustration | Illustration agent | Completed | `site/trace.js`
+- 2026-12-14 | Check interaction and data edge cases and add regression tests | QA agent | Completed | Viewer tests and review feedback
+
 - 2026-12-14 | Redesign the offline viewer and report, verify replay, live mode and all captures | Codex | Completed locally | [Review](docs/trace-reading-review.md), `output/playwright/index.html`
 - 2026-12-14 | Extend the public explorer with the retry trace and align the site | Site agent | Completed | `site/`
 - 2026-12-14 | Capture original desktop and phone baselines | Screenshot agent | Completed | `output/playwright/before/`

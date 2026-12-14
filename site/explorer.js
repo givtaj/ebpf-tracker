@@ -51,10 +51,10 @@ function excerpt(sample) {
 const stories = {
   retry: {
     events: excerpt(retrySample), targets: [1, 3], title: ["One request.", "Two attempts."],
-    question: "ebpf-tracker records Linux system calls. Inspect the two writes behind a Node API retry.",
+    question: "See the Linux calls behind a containerized app. In this trace, a Node API writes 179 bytes to the same address twice, just 6 ms apart.",
     origin: "Test capture", label: "Network calls",
-    context: "A mock email provider dropped its first reply to POST /notify. The API retried. The trace has no HTTP request IDs.",
-    timing: "Excerpt from api-perrequest.jsonl. Slowed playback follows capture order. Times are relative to session start."
+    context: "In this test, a mock email provider dropped the first reply to POST /notify. The API retried. The trace has no request IDs.",
+    timing: "From api-perrequest.jsonl. Playback is slowed down. Times start at capture."
   },
   file: {
     events: excerpt(fileSample), targets: [0, 1], title: ["One worker.", "Two opens."],
@@ -120,7 +120,7 @@ function mountExplorer() {
       byId("events").append(row);
 
       const point = choice(event, "point");
-      point.textContent = event.stamp;
+      point.append(element("span", event.syscall), element("time", event.stamp));
       point.title = (event.attempt ? event.attempt + " · " : "") + event.syscall + " · " + event.stamp;
       point.setAttribute("aria-label", point.title);
       one(".timeline").append(point);
@@ -151,7 +151,7 @@ function mountExplorer() {
       button.dataset.event = e.index;
       button.setAttribute("aria-pressed", active);
       stamp(button.querySelector("time"), e);
-      button.querySelector(".name").textContent = e.attempt || e.target.split("/").pop();
+      button.querySelector(".name").textContent = e.attempt || (lane ? "Missing file" : "Control file");
       const result = e.syscall === "connect" ? "Pending" : e.summary;
       const outcome = badge(e, e.attempt ? result : lane ? "-2" : "fd 3");
       outcome.append(element("span", e.attempt ? e.target : lane ? "ENOENT" : "Opened"));
@@ -189,6 +189,11 @@ function mountExplorer() {
     });
     byId("event-count").textContent = count + " of " + events.length;
   }
+  function adjacent(direction) {
+    for (let i = selected + direction; events[i]; i += direction) {
+      if (filter === "all" || events[i].outcome === filter) return i;
+    }
+  }
   function select(index, announce = true) {
     const event = events[index];
     const record = event.record;
@@ -197,8 +202,8 @@ function mountExplorer() {
     all("[data-event]").forEach(button => {
       button.setAttribute("aria-pressed", Number(button.dataset.event) === index);
     });
-    byId("prev").disabled = index === 0;
-    byId("next").disabled = index === events.length - 1;
+    byId("prev").disabled = adjacent(-1) === undefined;
+    byId("next").disabled = adjacent(1) === undefined;
     byId("readout").className = event.outcome;
     stamp(byId("stamp"), event);
     byId("worker").textContent = record.comm;
@@ -299,8 +304,12 @@ function mountExplorer() {
       byId("result").scrollIntoView({block: "nearest"});
     }
   });
-  byId("prev").addEventListener("click", () => choose(selected - 1));
-  byId("next").addEventListener("click", () => choose(selected + 1));
+  for (const [id, direction] of [["prev", -1], ["next", 1]]) {
+    byId(id).addEventListener("click", () => {
+      choose(adjacent(direction));
+      if (byId(id).disabled) byId(id === "prev" ? "next" : "prev").focus({preventScroll:true});
+    });
+  }
   filters.forEach(input => input.addEventListener("change", () => {
     stop();
     setFilter(input.value);
@@ -331,7 +340,7 @@ function mountExplorer() {
     renderEvents();
     byId("origin").textContent = story.origin;
     byId("list-title").textContent = story.label;
-    if (key === "retry") byId("list-title").append(element("code", events[0].target, "endpoint"));
+    document.body.dataset.story = key;
     one(".note").textContent = story.context;
     one(".timing").textContent = story.timing;
     one(".source").hidden = key !== "file";
@@ -343,7 +352,7 @@ function mountExplorer() {
   switches.forEach(input => input.addEventListener("change", () => loadStory(input.value)));
   byId("inspect").addEventListener("click", event => {
     event.preventDefault();
-    loadStory("file", "missing");
+    stop();
     inspect();
   });
   byId("reset").addEventListener("click", () => loadStory(one("input[name=story]:checked").value));

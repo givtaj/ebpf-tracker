@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#03060d">
+  <meta name="theme-color" content="#f7f9fc">
   <meta name="description" content="Inspect Linux system calls from a container. Replay a network retry and a failed file open, compare the results and see the original JSON.">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
@@ -41,19 +41,19 @@
     <nav aria-label="Main navigation">
       <a href="#explorer">Explorer</a>
       <a class="cases-link" href="#cases">Use cases</a>
-      <a class="guide-link" href="#guide"><span>Capture </span>guide</a>
+      <a class="guide-link" href="#guide"><span>Capture guide</span></a>
       <a class="github" href="https://github.com/givtaj/ebpf-tracker" aria-label="GitHub repository"><svg aria-hidden="true"><use href="#github"/></svg><span>GitHub</span><svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
     </nav>
   </header>
   <main id="main">
     <section class="hero wrap" aria-labelledby="headline">
       <div class="intro">
-        <p class="eyebrow"><svg aria-hidden="true" viewBox="0 0 32 20"><path d="M1 11h7l4-9 6 16 4-10 3 3h6"/></svg> Linux system calls</p>
+        <p class="eyebrow"><svg aria-hidden="true" viewBox="0 0 32 20"><path d="M1 11h7l4-9 6 16 4-10 3 3h6"/></svg> Linux syscall tracing</p>
         <h1 id="headline">One request.<br><span>Two attempts.</span></h1>
-        <p class="question">ebpf-tracker records Linux system calls. Inspect the two writes behind a Node API retry.</p>
+        <p class="question">See the Linux calls behind a containerized app. In this trace, a Node API writes 179 bytes to the same address twice, just 6 ms apart.</p>
         <div class="actions">
           <button class="primary js" data-play><svg aria-hidden="true"><use href="#play"/></svg><span>Replay trace</span></button>
-          <a id="inspect" href="#explorer">Inspect failed file opens <svg aria-hidden="true"><use href="#down"/></svg></a>
+          <a id="inspect" href="#explorer">Explore events <svg aria-hidden="true"><use href="#down"/></svg></a>
         </div>
       </div>
       <figure class="model" aria-labelledby="caption">
