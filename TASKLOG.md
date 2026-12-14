@@ -14,6 +14,10 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ### Trace reading redesign
 
+- 2026-12-14 | Apply design lessons from ebpf.io and clarify the technology reference | Codex | Completed locally | Site, map and `output/playwright/wordmark.png`
+- 2026-12-14 | Build an interactive full-session map, event drill-down and local previews | Codex | Completed locally | Viewer and offline report, `output/playwright/maps/`
+- 2026-12-14 | Check map grouping and edge counts against real captures and bundled fixtures and add regression tests | Data reviewer | Completed | `crates/ebpf-tracker-viewer/tests/session-map.test.cjs`
+
 - 2026-12-14 | Rebuild the viewer, report and website around the investigation, verify browser behavior and refresh handoff | Codex | Completed locally | [Review](docs/trace-reading-review.md), `output/playwright/index.html`
 - 2026-12-14 | Develop the website’s new interactive vector trace illustration | Illustration agent | Completed | `site/trace.js`
 - 2026-12-14 | Check interaction and data edge cases and add regression tests | QA agent | Completed | Viewer tests and review feedback
