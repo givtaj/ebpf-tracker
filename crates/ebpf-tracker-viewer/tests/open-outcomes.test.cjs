@@ -70,6 +70,7 @@ function browser(report) {
       clientWidth: 900, clientHeight: 104, parentElement: {},
       querySelector: key => element(id + " " + key),
       querySelectorAll: () => [], setAttribute() {}, addEventListener() {}, focus() {},
+      showModal() { this.open = true; }, close() { this.open = false; }, setPointerCapture() {},
       getContext: () => ({
         scale() {}, fillRect() {}, beginPath() {}, arc() {}, fill() {}, stroke() {},
         moveTo() {}, lineTo() {}, closePath() {}
@@ -100,6 +101,30 @@ function browser(report) {
     callbacks.get("capture")({ data:JSON.stringify(data) });
   } };
 }
+
+test("the activity view keeps the whole session and disambiguates writes at one timestamp", async () => {
+  const write = (fd, bytes) => ({ type:"syscall", kind:"write", timestamp_unix_ms:505,
+    pid:560, comm:"node", fd, bytes, return_value:bytes, errno:0 });
+  const ui = browser({ mode:"report", name:"calls", records:[
+    { type:"session", timestamp_unix_ms:100 }, write(1,40), write(23,179),
+    { type:"aggregate", timestamp_unix_ms:3100, metric:"writes", value:2 }
+  ] });
+  assert.match(ui.element("time-title").innerHTML, /405 ms/);
+  assert.match(ui.element("elapsed").textContent, /3000 ms/);
+  assert.equal(ui.element("matches").textContent, 2);
+  const plot = ui.element("points");
+  const point = { offsetX:896, offsetY:91, pointerId:1 };
+  plot.onpointerdown(point);
+  plot.onpointerup(point);
+  assert.match(ui.element("modal-title").textContent, /2 events at \+405 ms/);
+  assert.match(ui.element("body").innerHTML, /40 B/);
+  assert.match(ui.element("body").innerHTML, /179 B/);
+  await ui.clickAction("event:1");
+  assert.match(ui.element("detail").innerHTML, /179 B written/);
+  ui.element("fit").onclick();
+  assert.match(ui.element("ticks").innerHTML, /3000 ms/);
+  assert.equal(ui.element("matches").textContent, 2);
+});
 
 test("live reconnect keeps the selected record across JSON copies and window shifts", () => {
   const ui = browser();

@@ -1700,14 +1700,21 @@ dt { color:var(--muted); font-size:12px; margin-bottom:2px }
 pre { margin:10px 0 0; overflow:auto; background:#101e3a; color:#e4eeff; border-radius:8px; padding:15px; white-space:pre-wrap; font-size:12px }
 dialog { background:white; color:var(--ink); width:min(580px,95vw); max-height:88dvh; border:1px solid var(--edge); border-radius:15px; box-shadow:0 24px 80px #07183845; padding:22px 24px }
 dialog::backdrop { background:#0b193966; backdrop-filter:blur(3px) }
-dialog>.row { border-bottom:1px solid var(--line); margin-bottom:14px; padding-bottom:12px }
+dialog>.row { position:sticky; top:-22px; background:white; z-index:1; border-bottom:1px solid var(--line); margin:-22px -2px 14px; padding:22px 2px 12px }
 dialog h2 { font-size:22px }
 dialog h3 { margin:20px 0 8px; overflow-wrap:anywhere }
 dialog p { margin:12px 0; overflow-wrap:anywhere }
 #dismiss { width:30px }
-dialog .item,.grid,.metric { padding:9px 4px; border-bottom:1px solid var(--line); gap:12px }
+dialog .item,.grid,.metric { padding:8px 4px; border-bottom:1px solid var(--line); gap:12px }
 dialog .item:last-child { border-bottom:0 }
 dialog .item b { white-space:normal; flex:none; max-width:48% }
+.difference { padding:15px; background:#f3f7ff; border:1px solid #d5e2fb; border-radius:9px; margin-bottom:13px }
+.difference h3 { margin:0 0 3px; font-size:23px; color:var(--blue) }
+.comparison-bar { display:grid; grid-template-columns:38% 1fr 38px; gap:10px; align-items:center; font-size:13px; margin-top:10px }
+.comparison-bar b { text-align:right; font:600 14px var(--mono) }
+.track { background:#e1e9fa; height:8px; border-radius:3px }
+.track span { display:block; height:100%; background:#6482bd; border-radius:3px }
+.comparison-bar:last-child .track span { background:var(--blue) }
 dialog summary { font-weight:620; margin:12px 0; color:var(--blue) }
 .grid { display:grid; grid-template-columns:2fr 1fr 1fr; overflow-wrap:anywhere }
 .grid b { text-align:right }
@@ -1794,6 +1801,7 @@ form [role=alert] { color:var(--hot) }
   .time-head h2 { font-size:15px; gap:5px }
   .time-head button { padding:0 5px; font-size:12px }
   #fit svg { display:none }
+  .time-head small { display:block; font-size:10px; margin:0 }
   .chart { grid-template-columns:73px 1fr; gap:8px; margin:6px 0 }
   #lanes .item { height:27px; font-size:12px; padding:0 }
   #lanes b { font-size:11px }
@@ -1822,9 +1830,12 @@ form [role=alert] { color:var(--hot) }
   #detail h3 { font-size:20px }
   .grid { font-size:12px; gap:6px }
   dialog { padding:15px }
+  dialog>.row { top:-15px; margin-top:-15px; padding-top:15px }
+  .comparison-bar { grid-template-columns:1fr 36px }
+  .comparison-bar .cut { grid-column:1/-1; white-space:normal; overflow-wrap:anywhere }
 }
 @media (max-width:360px) {
-  .time-head h2 svg,#metadata svg { display:none }
+  .time-head h2 svg,#metadata svg,.time-head small { display:none }
   #elapsed { font-size:10px }
   .columns { grid-template-columns:55px 1fr 1fr 1fr }
   .controls button { width:25px }
@@ -2061,6 +2072,7 @@ function traceReader(report) {
   let source, trace, summary, selected, subset, range, comparison, modalSummary;
   const isFailureLink = () => ["#failed-file-opens", "#open-failures"].includes(location.hash);
   let outcome = "", page = 0, filtered = [], lanes = [], following = false;
+  let modalOffset = 0;
   let jsonOpen = false, comparing = false, scrubbing = false, drag = null;
 
   function setOptions(element, html) {
@@ -2099,6 +2111,7 @@ function traceReader(report) {
   }
 
   function modal(title, html) {
+    modalOffset = windowStart;
     $("modal-title").textContent = title;
     $("body").innerHTML = html;
     if (!$("modal").open) $("modal").showModal();
@@ -2355,7 +2368,6 @@ function traceReader(report) {
     if (focus) {
       switchView("events");
       $("events").focus({ preventScroll:true });
-
     }
   }
 
@@ -2368,6 +2380,19 @@ function traceReader(report) {
 
   function inspect(id, index) {
     const data = $("modal").open && modalSummary ? modalSummary : summary;
+    if (id === "event" && $("modal").open && modalOffset !== windowStart) {
+      modal("Live history changed", "<p>Earlier records left the live window. Reopen the event list to inspect the latest records.</p>");
+      return;
+    }
+    if (id === "event" && filtered.includes(trace.rows[index])) {
+      $("modal").close();
+      following = false;
+      selected = trace.rows[index];
+      comparing = jsonOpen = false;
+      table({ reveal:true });
+      selectEvent(selected, true);
+      return;
+    }
     $("modal").close();
     const priorRange = range;
     const priorProcess = $("process").value;
@@ -2380,8 +2405,6 @@ function traceReader(report) {
     const { programs, network, files, written, failures } = data;
     if (id === "event") {
       selected = trace.rows[index];
-      if (selected?.comm === priorProcess) $("process").value = priorProcess;
-      if (priorRange && selected?.time >= priorRange[0] && selected?.time <= priorRange[1]) range = priorRange;
     }
     if (id === "program") $("process").value = programs[index].comm;
     if (id === "lane") $("kind").value = lanes[index];
@@ -2413,17 +2436,32 @@ function traceReader(report) {
 
   function compareCaptures() {
     const other = summarize(comparison.trace.rows);
-    const a = summary.network, b = other.network;
-    const addresses = [...new Set([...a, ...b].map(peer => peer.address))];
-    const grid = (key, first, second) => `<div class="grid${typeof first === "number" && first !== second ? " changed" : ""}"><span>${esc(key)}</span><b>${esc(first)}</b><b>${esc(second)}</b></div>`;
-    modal("Compare captures", `<p>${esc(source.name)} → ${esc(comparison.name)}</p>
+    const first = new Map(summary.network.map(peer => [peer.address, peer]));
+    const second = new Map(other.network.map(peer => [peer.address, peer]));
+    const addresses = [...new Set([...first.keys(), ...second.keys()])];
+    const delta = addr => (second.get(addr)?.connects ?? 0) - (first.get(addr)?.connects ?? 0);
+    addresses.sort((a,b) => Math.abs(delta(b)) - Math.abs(delta(a)));
+    const biggest = addresses[0];
+    const bar = (name, value, max) => `<div class="comparison-bar"><span class="cut" title="${esc(name)}">${esc(name)}</span>
+      <span class="track"><span style="width:${value / max * 100}%"></span></span><b>${value}</b></div>`;
+    const differences = () => {
+      if (!delta(biggest)) return "";
+      const left = first.get(biggest)?.connects ?? 0;
+      const right = second.get(biggest)?.connects ?? 0;
+      const max = Math.max(left, right);
+      return `<section class="difference">
+        <h3>${Math.abs(right-left)} ${right < left ? "fewer" : "more"} ${Math.abs(right-left) === 1 ? "connect" : "connects"}</h3>
+        <code>${esc(biggest || "Address unknown")}</code>
+        ${bar(source.name, left, max)}${bar(comparison.name, right, max)}
+      </section>`;
+    };
+    const grid = (key, a, b) => `<div class="grid${typeof a === "number" && a !== b ? " changed" : ""}"><span>${esc(key)}</span><b>${esc(a)}</b><b>${esc(b)}</b></div>`;
+    const peers = metric => addresses.map(addr => grid(addr || "Address unknown",
+      first.get(addr)?.[metric] ?? 0, second.get(addr)?.[metric] ?? 0)).join("");
+    modal("Compare captures", `${differences() || `<p>${esc(source.name)} → ${esc(comparison.name)}</p>`}
       ${comparison.skipped ? `<p>Second file skipped ${comparison.skipped} unreadable lines.</p>` : ""}
-      ${grid("Connect attempts", "Current", "Second")}
-      ${addresses.map(addr => grid(addr || "Address unknown", a.find(p => p.address === addr)?.connects ?? 0,
-        b.find(p => p.address === addr)?.connects ?? 0)).join("")}
-      ${addresses.length ? grid("Matched writes", "Bytes", "Bytes") : ""}
-      ${addresses.map(addr => grid(addr || "Address unknown", a.find(p => p.address === addr)?.bytes ?? 0,
-        b.find(p => p.address === addr)?.bytes ?? 0)).join("")}
+      ${addresses.length ? grid("Connect attempts", "Current", "Second") + peers("connects") +
+        grid("Matched writes", "Bytes", "Bytes") + peers("bytes") : ""}
       <h3>${source.omitted || source.focusComm ? "Displayed records" : "Whole capture"}</h3>${grid("Events", trace.rows.length, comparison.trace.rows.length)}
       ${grid("Failed opens", summary.opens.failed, other.opens.failed)}
       ${grid("Duration", trace.duration + " ms", comparison.trace.duration + " ms")}
@@ -2435,7 +2473,7 @@ function traceReader(report) {
 
   const canvas = $("points");
   // Scale the detail lanes to activity when a long idle tail would obscure it.
-  // The scrubber always represents the full capture. A lens never filters rows.
+  // The scrubber represents the full capture. Auto-fitting never filters rows.
   let activityEnd = 0, fullSession = false, windowStart = 0;
   const laneHeight = () => canvas.clientHeight / lanes.length;
   const bounds = () => range || [0, fullSession ? trace.duration : activityEnd];
@@ -2577,6 +2615,12 @@ function traceReader(report) {
     $("elapsed").textContent = source.mode === "replay" ? `${ms(t)} / ${trace.duration} ms` : `Full session · ${trace.duration} ms`;
   }
 
+  // A single millisecond may contain multiple calls on the same lane.
+  function coincident(row) {
+    const focus = $("process").value;
+    return trace.rows.filter(r => r.kind === row.kind && r.time === row.time && (!focus || focus === r.comm));
+  }
+
   function nearby(x, y) {
     const lane = lanes[Math.floor(y / laneHeight())];
     let best, distance = 9;
@@ -2619,7 +2663,9 @@ function traceReader(report) {
     tip.hidden = false;
     tip.style.left = Math.max(0, Math.min(x+8, canvas.clientWidth-320)) + "px";
     tip.style.top = e.offsetY+11 + "px";
-    tip.textContent = row ? `${ms(row.time)} · ${row.comm} · ${nameOf(row.kind)} · ${dest(row)} · ${row.label} · ${stamp(captureTime(row.raw))}` :
+    const count = row ? coincident(row).length : 0;
+    tip.textContent = count > 1 ?
+      `${ms(row.time)} · ${count} calls to ${nameOf(row.kind)} · Select to inspect` : row ? `${ms(row.time)} · ${row.comm} · ${nameOf(row.kind)} · ${dest(row)} · ${row.label} · ${stamp(captureTime(row.raw))}` :
       `${ms(xTime(x))} · Drag to zoom`;
   };
   canvas.onpointerleave = () => { $("tooltip").hidden = true; };
@@ -2635,6 +2681,15 @@ function traceReader(report) {
     const row = nearby(x, e.offsetY);
     following = false;
     if (row) {
+      const calls = coincident(row);
+      if (calls.length > 1) {
+        modal(`${calls.length} events at ${ms(row.time)}`, calls.map(r =>
+          action("event:" + r.id, dest(r), `<span>${esc(r.comm)} · PID ${esc(r.raw.pid)} · ${esc(nameOf(r.kind))}
+            <br><code>${esc(dest(r))}</code></span><span class="${r.status}">${esc(r.label)}</span>`)
+        ).join(""));
+        if (source.mode === "replay") send("seek", { value:row.time });
+        return;
+      }
       if (!filtered.includes(row)) {
         outcome = $("kind").value = $("query").value = "";
         subset = null;
