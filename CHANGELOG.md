@@ -3,6 +3,7 @@
 This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
+- The trace reading review documents the tested capture totals, UI changes and remaining limits of the event contract.
 - The HTML report now embeds the same full timeline, filters, comparisons and trace data as the viewer. The source walkthrough covers report export and the limits of inferred writes.
 - The offline viewer and live dashboard now share a capture overview, health details, timeline, event filters and Linux result inspector. Saved traces support browser-local comparison.
 - Replay keeps the original event clock through pause, step and seek. Live history is bounded separately from cumulative snapshot counts.
