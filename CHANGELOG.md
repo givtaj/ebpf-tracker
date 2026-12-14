@@ -3,6 +3,7 @@
 This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
+- Replay keeps the original event clock through pause, step and seek. Live history is bounded separately from cumulative snapshot counts.
 - The public explorer now compares two recorded network writes alongside the bundled Axum example. It also shows database pooling and coding agent cases with alpha.6 guides.
 - Viewer analysis groups every program, failed open and address, tracks writes by PID and descriptor and distinguishes pending connections from failed attempts.
 

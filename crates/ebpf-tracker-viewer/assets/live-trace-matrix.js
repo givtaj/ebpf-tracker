@@ -70,14 +70,6 @@ async function main() {
     startSource();
     console.error(`live trace viewer on ${url}`);
     console.error(`${state.mode === "replay" ? "replaying" : "tracing"}: ${state.command.join(" ")}`);
-    broadcast(state, "status", {
-      status: "running",
-      command: state.command,
-      mode: state.mode,
-      progress: state.progress,
-      replay: state.replay,
-      url
-    });
   };
 
   const listenOnPort = (port, retriesRemaining) => {
@@ -290,7 +282,13 @@ function createState() {
     openOutcomes: { succeeded: 0, failed: 0, unknown: 0 },
     recentOpenFailures: [],
     writes: [],
-    startedAt: Date.now(),
+    startedAt: null,
+    records: [],
+    skipped: 0,
+    omitted: 0,
+    diagnostics: "",
+    captureName: "",
+    focusComm: null,
     tracerEnded: false,
     exitCode: null,
     exitSignal: null,
@@ -339,6 +337,11 @@ function beginSource(state, options) {
   state.branding = null;
   state.progress = { emitted: 0, total: 0 };
   state.replay = defaultReplayState();
+  state.records = [];
+  state.skipped = state.omitted = 0;
+  state.diagnostics = "";
+  state.captureName = "Live capture";
+  state.focusComm = null;
   clearTraceState(state);
 
   const source = options.replayFile
@@ -620,6 +623,8 @@ function startTracer(options, state, generation, onEnd) {
       : process.env
   });
 
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
   let stdoutBuffer = "";
   let stderrBuffer = "";
   child.stdout.on("data", (chunk) => {
@@ -648,7 +653,7 @@ function startTracer(options, state, generation, onEnd) {
       if (ingestIntelligenceLine(line, state)) {
         continue;
       }
-      broadcast(state, "stderr", { text: line + "\n" });
+      diagnose(state, line);
     }
   });
 
@@ -656,7 +661,7 @@ function startTracer(options, state, generation, onEnd) {
     if (!isActive()) {
       return;
     }
-    broadcast(state, "status", { status: "error", message: error.message });
+    diagnose(state, error.message);
     onEnd(1, null);
   });
 
@@ -669,7 +674,7 @@ function startTracer(options, state, generation, onEnd) {
     }
     if (stderrBuffer.trim()) {
       if (!ingestIntelligenceLine(stderrBuffer, state)) {
-        broadcast(state, "stderr", { text: stderrBuffer + "\n" });
+        diagnose(state, stderrBuffer);
       }
     }
     onEnd(code, signal);
@@ -689,256 +694,137 @@ function startTracer(options, state, generation, onEnd) {
 }
 
 function startReplay(options, state, generation, onEnd) {
-  const isActive = () => generation === state.sourceGeneration;
-  const replayRecords = loadReplayRecords(options.replayFile, options.focusComm);
-  state.progress.total = replayRecords.length;
-  state.replay.supported = true;
-  state.replay.speed = options.replayIntervalMs ? 1 : options.replaySpeed;
-  state.replay.stepSize = 8;
-  state.replay.paused = false;
-  state.replay.ended = false;
-  const firstTimestamp = replayRecords.find((record) =>
-    Number.isFinite(Number(record.timestamp_unix_ms))
-  );
-
-  let timer = null;
+  const { records, skipped } = parseCapture(fs.readFileSync(options.replayFile, "utf8"), options.focusComm);
+  state.records = records;
+  state.skipped = skipped;
+  state.captureName = path.basename(options.replayFile);
+  state.focusComm = options.focusComm;
+  state.progress.total = records.length;
+  // Never synthesize event timestamps. A separate, monotone transport clock
+  // handles ties, out-of-order lines and optional fixed presentation intervals.
+  const offsets = [];
+  let start = null;
+  let previous = 0;
+  for (const record of records) {
+    const time = captureTime(record);
+    if (time !== null) start = Math.min(start ?? time, time);
+  }
+  for (const record of records) {
+    const time = captureTime(record);
+    if (time !== null) previous = Math.max(previous, time - start);
+    offsets.push(previous);
+  }
+  const replay = state.replay = {
+    ...defaultReplayState(), supported: true, speed: options.replayIntervalMs ? 1 : options.replaySpeed,
+    intervalMs: options.replayIntervalMs, positionMs: 0
+  };
+  let timer;
+  let anchor;
   let index = 0;
   let stopped = false;
-  let paused = false;
-  let speed = options.replayIntervalMs ? 1 : options.replaySpeed;
-  let intervalMs = options.replayIntervalMs;
-  let stepSize = 8;
-  let ended = false;
-  let replayClockStartMs = state.startedAt;
-
-  const materializeRecord = (record, position) => {
-    const rawTimestamp = Number(record.timestamp_unix_ms);
-    const deltaMs =
-      firstTimestamp && Number.isFinite(rawTimestamp)
-        ? Math.max(rawTimestamp - Number(firstTimestamp.timestamp_unix_ms), 0)
-        : position * 40;
-
-    return {
-      ...record,
-      timestamp_unix_ms: replayClockStartMs + deltaMs
-    };
-  };
-
-  const publishReplayState = () => {
-    if (!isActive()) {
-      return;
-    }
+  const offset = i => replay.intervalMs ? i * replay.intervalMs : offsets[i];
+  const clock = () => replay.intervalMs ? Math.max(index - 1, 0) * replay.intervalMs : replay.positionMs;
+  const now = () => (performance.now() - anchor) * replay.speed;
+  const publish = () => {
     state.progress.emitted = index;
-    state.progress.total = replayRecords.length;
-    state.replay = {
-      supported: true,
-      paused,
-      speed,
-      stepSize,
-      ended
-    };
-    broadcast(state, "snapshot", buildSnapshot(state));
-    broadcast(state, "status", {
-      status: state.status,
-      command: state.command,
-      mode: state.mode,
-      progress: state.progress,
-      replay: state.replay,
-      url: state.url
-    });
-  };
-
-  const rebuildTo = (targetIndex) => {
-    if (!isActive()) {
-      return;
-    }
-    clearTraceState(state);
-    replayClockStartMs = state.startedAt;
-    index = 0;
-
-    while (index < targetIndex && index < replayRecords.length) {
-      handleTraceRecord(materializeRecord(replayRecords[index], index), state, {
-        broadcast: false
-      });
-      index += 1;
+    replay.ended = index === records.length;
+    if (replay.ended) {
+      replay.paused = false;
+      onEnd(0, null);
+    } else {
+      state.status = replay.paused ? "paused" : "running";
+      broadcast(state, "snapshot", buildSnapshot(state));
     }
   };
 
-  const clearTimer = () => {
-    if (timer) {
-      clearTimeout(timer);
-      timer = null;
+  function advance(target) {
+    while (index < target) {
+      handleTraceRecord(records[index++], state, { broadcast: false });
     }
-  };
+    replay.positionMs = offsets[index - 1] ?? 0;
+  }
 
-  const scheduleNext = (overrideDelayMs) => {
-    if (!isActive() || stopped || paused || ended) {
-      return;
+  function tick() {
+    if (stopped || generation !== state.sourceGeneration || replay.paused) return;
+    const time = now();
+    let next = index;
+    while (next < records.length && offset(next) <= time) next++;
+    advance(next);
+    if (!replay.intervalMs && index < records.length) replay.positionMs = Math.max(0, Math.floor(time));
+    publish();
+    if (!replay.ended) {
+      const remaining = (offset(index) - time) / replay.speed;
+      timer = setTimeout(tick, Math.min(100, Math.max(16, remaining)));
     }
-    clearTimer();
-    const delayMs =
-      overrideDelayMs === undefined
-        ? replayDelayMs(replayRecords, index, speed, intervalMs)
-        : overrideDelayMs;
-    timer = setTimeout(tick, delayMs);
-  };
+  }
 
-  const resetReplay = ({ autoPlay }) => {
-    if (!isActive()) {
-      return;
-    }
-    clearTimer();
-    ended = false;
-    paused = !autoPlay;
-    state.status = "running";
+  function resume() {
+    clearTimeout(timer);
+    replay.paused = false;
+    anchor = performance.now() - clock() / replay.speed;
+    tick();
+  }
+
+  function seek(target, play = false, positionMs) {
+    clearTimeout(timer);
     state.tracerEnded = false;
     state.exitCode = null;
     state.exitSignal = null;
-    rebuildTo(0);
-    publishReplayState();
-    if (autoPlay) {
-      scheduleNext(120);
+    replay.ended = false;
+    if (target < index) {
+      clearTraceState(state);
+      index = 0;
     }
-  };
-
-  const emitOne = () => {
-    if (!isActive() || stopped || ended) {
-      return false;
+    advance(target);
+    if (positionMs !== undefined) replay.positionMs = positionMs;
+    if (play) resume();
+    else {
+      replay.paused = true;
+      publish();
     }
-    if (index >= replayRecords.length) {
-      ended = true;
-      publishReplayState();
-      onEnd(0, null);
-      return false;
-    }
+  }
 
-    const record = materializeRecord(replayRecords[index], index);
-    index += 1;
-    state.progress.emitted = index;
-    handleTraceRecord(record, state);
-
-    if (index >= replayRecords.length) {
-      ended = true;
-      publishReplayState();
-      onEnd(0, null);
-      return false;
-    }
-
-    publishReplayState();
-    return true;
-  };
-
-  const tick = () => {
-    if (!isActive() || stopped) {
-      return;
-    }
-    if (paused || ended) {
-      return;
-    }
-    const emitted = emitOne();
-    if (emitted) {
-      scheduleNext();
-    }
-  };
-
-  scheduleNext(120);
-
+  timer = setTimeout(resume, 100);
   return {
-    stop(signal) {
+    stop() {
       stopped = true;
-      clearTimer();
-      if (isActive()) {
-        onEnd(null, signal === "SIGINT" ? "SIGINT" : "SIGTERM");
-      }
+      clearTimeout(timer);
     },
     control(action, payload = {}) {
+      const value = Number(payload.value);
+      const jump = Math.max(1, Math.min(Math.floor(Number(payload.count) || replay.stepSize), 64));
       switch (action) {
         case "play":
-          if (ended) {
-            resetReplay({ autoPlay: true });
-            return { ok: true };
-          }
-          paused = false;
-          state.status = "running";
-          publishReplayState();
-          scheduleNext(0);
-          return { ok: true };
+          if (replay.ended) seek(0, true);
+          else resume();
+          break;
         case "pause":
-          paused = true;
-          state.status = "paused";
-          clearTimer();
-          publishReplayState();
-          return { ok: true };
-        case "restart":
-          resetReplay({ autoPlay: true });
-          return { ok: true };
-        case "backward": {
-          const jump = Math.max(1, Math.min(Number(payload.count || stepSize), 64));
-          clearTimer();
-          paused = true;
-          ended = false;
-          state.status = "paused";
-          state.tracerEnded = false;
-          state.exitCode = null;
-          state.exitSignal = null;
-          rebuildTo(Math.max(0, index - jump));
-          publishReplayState();
-          return { ok: true };
+          if (!replay.ended) seek(index, false, replay.positionMs);
+          break;
+        case "restart": seek(0, true); break;
+        case "backward": seek(Math.max(0, index - jump)); break;
+        case "step": seek(Math.min(records.length, index + (payload.count ? jump : 1))); break;
+        case "forward": seek(Math.min(records.length, index + jump), !replay.paused); break;
+        case "seek": {
+          if (!Number.isFinite(value)) return { ok: false, message: "Invalid replay time" };
+          const time = Math.max(0, Math.min(value, offsets.at(-1) || 0));
+          const after = offsets.findIndex(t => t > time);
+          seek(after < 0 ? records.length : after, false, time);
+          break;
         }
-        case "step": {
-          paused = true;
-          state.status = "paused";
-          clearTimer();
-          const steps = Math.max(1, Math.min(Number(payload.count || 1), 64));
-          for (let cursor = 0; cursor < steps; cursor += 1) {
-            if (!emitOne()) {
-              break;
-            }
-          }
-          publishReplayState();
-          return { ok: true };
-        }
-        case "forward": {
-          const jump = Math.max(1, Math.min(Number(payload.count || stepSize), 64));
-          const wasPaused = paused;
-          clearTimer();
-          paused = true;
-          state.status = "paused";
-          for (let cursor = 0; cursor < jump; cursor += 1) {
-            if (!emitOne()) {
-              break;
-            }
-          }
-          paused = wasPaused && !ended;
-          state.status = ended ? "exited" : paused ? "paused" : "running";
-          publishReplayState();
-          if (!paused && !ended) {
-            scheduleNext(0);
-          }
-          return { ok: true };
-        }
-        case "set_speed": {
-          const nextSpeed = Number(payload.value);
-          if (!Number.isFinite(nextSpeed) || nextSpeed <= 0) {
-            return { ok: false, message: "invalid replay speed" };
-          }
-          intervalMs = null;
-          speed = nextSpeed;
-          publishReplayState();
-          if (!paused && !ended) {
-            scheduleNext();
-          }
-          return { ok: true };
-        }
-        case "set_step_size": {
-          const nextStepSize = Math.max(1, Math.min(Number(payload.value || 8), 64));
-          stepSize = nextStepSize;
-          publishReplayState();
-          return { ok: true };
-        }
-        default:
-          return { ok: false, message: `unknown control action: ${action}` };
+        case "set_speed":
+          if (!Number.isFinite(value) || value <= 0) return { ok: false, message: "Invalid replay speed" };
+          replay.intervalMs = null;
+          replay.speed = value;
+          if (!replay.paused && !replay.ended) resume();
+          else broadcast(state, "snapshot", buildSnapshot(state));
+          break;
+        case "set_step_size":
+          replay.stepSize = Math.max(1, Math.min(Math.floor(value || 8), 64));
+          break;
+        default: return { ok: false, message: `Unknown control action: ${action}` };
       }
+      return { ok: true };
     }
   };
 }
@@ -952,13 +838,6 @@ function finishSource(state, generation, code, signal) {
   state.tracerEnded = true;
   state.status = signal ? "stopped" : "exited";
   broadcast(state, "snapshot", buildSnapshot(state));
-  broadcast(state, "status", {
-    status: state.status,
-    code,
-    signal,
-    progress: state.progress,
-    replay: state.replay
-  });
 }
 
 function formatSourceLabel(options) {
@@ -980,57 +859,12 @@ function formatSourceLabel(options) {
   return options.command.slice();
 }
 
-function loadReplayRecords(replayFile, focusComm) {
-  const text = fs.readFileSync(replayFile, "utf8");
-  const records = [];
-
-  for (const line of text.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) {
-      continue;
-    }
-
-    let record;
-    try {
-      record = JSON.parse(trimmed);
-    } catch {
-      continue;
-    }
-
-    if (
-      focusComm &&
-      record.type === "syscall" &&
-      record.comm !== focusComm
-    ) {
-      continue;
-    }
-
-    records.push(record);
-  }
-
-  return records;
-}
-
-function replayDelayMs(records, nextIndex, speed, intervalMs) {
-  if (intervalMs) {
-    return intervalMs;
-  }
-
-  const current = records[nextIndex - 1];
-  const next = records[nextIndex];
-  if (!current || !next) {
-    return 0;
-  }
-
-  const delta = Math.max(
-    Number(next.timestamp_unix_ms || 0) - Number(current.timestamp_unix_ms || 0),
-    0
-  );
-  const scaled = delta / speed;
-  return Math.max(40, Math.min(Math.round(scaled), 350));
-}
-
 function clearTraceState(state) {
+  if (state.mode === "live") {
+    state.records = [];
+    state.skipped = state.omitted = 0;
+    state.diagnostics = "";
+  }
   state.recentEvents = [];
   state.counters = emptyCounters();
   state.processCounts = new Map();
@@ -1038,7 +872,8 @@ function clearTraceState(state) {
   state.openOutcomes = { succeeded: 0, failed: 0, unknown: 0 };
   state.recentOpenFailures = [];
   state.writes = [];
-  state.startedAt = Date.now();
+  state.startedAt = null;
+  state.branding = null;
   state.progress.emitted = 0;
   state.intelligence = null;
 }
@@ -1047,43 +882,39 @@ function emptyCounters() {
   return { open_at: 0, execve: 0, connect: 0, write: 0, other: 0, bytes: 0 };
 }
 
-function handleTraceLine(line, state) {
-  const trimmed = line.trim();
-  if (!trimmed) {
-    return;
-  }
-
-  let event;
-  try {
-    event = JSON.parse(trimmed);
-  } catch {
-    broadcast(state, "stderr", { text: `${trimmed}\n` });
-    return;
-  }
-
-  handleTraceRecord(event, state);
+function diagnose(state, line) {
+  state.diagnostics = (state.diagnostics + line + "\n").slice(-8192);
+  broadcast(state, "stderr", { text: line + "\n" });
 }
 
-function handleTraceRecord(event, state, options = {}) {
-  const shouldBroadcast = options.broadcast !== false;
-  if (event.type === "session") {
-    ingestSession(event, state, { broadcast: shouldBroadcast });
-    return;
-  }
-  if (event.type === "syscall") {
-    ingestSyscall(event, state, { broadcast: shouldBroadcast });
-  }
-  if (event.type === "aggregate" && shouldBroadcast) {
-    broadcast(state, "aggregate", event);
+function handleTraceLine(line, state) {
+  const { records, skipped } = parseCapture(line);
+  if (skipped) {
+    state.skipped++;
     broadcast(state, "snapshot", buildSnapshot(state));
   }
+  if (records.length) handleTraceRecord(records[0], state);
+}
 
-  if (shouldBroadcast) {
+const LIVE_LIMIT = 20000;
+function handleTraceRecord(event, state, options = {}) {
+  if (!isTraceRecord(event)) return;
+  state.startedAt ??= captureTime(event);
+  if (event.type === "session") ingestSession(event, state);
+  if (event.type === "syscall") ingestSyscall(event, state);
+  if (state.mode !== "live") return;
+  state.records.push(event);
+  if (state.records.length > LIVE_LIMIT) {
+    state.records.splice(0, 1000);
+    state.omitted += 1000;
+  }
+  if (options.broadcast !== false) {
+    broadcast(state, "snapshot", buildSnapshot(state));
     broadcast(state, "event", decorateEvent(event, state.startedAt));
   }
 }
 
-function ingestSession(event, state, options = {}) {
+function ingestSession(event, state) {
   state.branding = {
     demo_name: event.demo_name || null,
     product_name: event.product_name || "ebpf-tracker",
@@ -1092,13 +923,9 @@ function ingestSession(event, state, options = {}) {
     sponsor_message: event.sponsor_message || null,
     sponsor_url: event.sponsor_url || null
   };
-
-  if (options.broadcast !== false) {
-    broadcast(state, "snapshot", buildSnapshot(state));
-  }
 }
 
-function ingestSyscall(event, state, options = {}) {
+function ingestSyscall(event, state) {
   const kind = event.kind || "other";
   if (Object.hasOwn(state.counters, kind)) {
     state.counters[kind] += 1;
@@ -1136,14 +963,10 @@ function ingestSyscall(event, state, options = {}) {
 
   state.recentEvents.unshift(decorateEvent(event, state.startedAt));
   state.recentEvents = state.recentEvents.slice(0, 180);
-
-  if (options.broadcast !== false) {
-    broadcast(state, "snapshot", buildSnapshot(state));
-  }
 }
 
 function decorateEvent(event, startedAt) {
-  const sinceStartMs = Math.max(Number(event.timestamp_unix_ms || Date.now()) - startedAt, 0);
+  const sinceStartMs = captureTime(event) === null ? null : captureTime(event) - startedAt;
   const glyph = glyphForKind(event.kind);
   const text = eventText(event);
   return {
@@ -1158,6 +981,8 @@ function decorateEvent(event, startedAt) {
 function buildSnapshot(state) {
   return {
     counters: state.counters,
+    startedAt: state.startedAt,
+    skipped: state.skipped,
     openOutcomes: { ...state.openOutcomes },
     recentOpenFailures: state.recentOpenFailures.slice(),
     recentEvents: state.recentEvents.slice(0, 24),
@@ -1223,6 +1048,9 @@ function loadLibraryEntry(state, entryId) {
     return { ok: false, message: `unknown library entry: ${entryId}` };
   }
 
+  if (state.mode === "live" && !state.tracerEnded) {
+    return { ok: false, message: "Finish live capture before switching traces." };
+  }
   if (state.source && typeof state.source.stop === "function") {
     state.source.stop("SIGTERM");
   }
@@ -1238,15 +1066,6 @@ function loadLibraryEntry(state, entryId) {
 
   beginSource(state, options);
   broadcast(state, "snapshot", buildSnapshot(state));
-  broadcast(state, "status", {
-    status: state.status,
-    command: state.command,
-    mode: state.mode,
-    progress: state.progress,
-    replay: state.replay,
-    url: state.url
-  });
-
   return { ok: true, entryId: entry.id, title: entry.title };
 }
 
@@ -1298,7 +1117,7 @@ function routeRequest(req, res, state) {
         }
       }
 
-      const action = String(payload.action || "");
+      const action = String(payload?.action || "");
       if (!action) {
         respondJson(res, 400, { ok: false, message: "missing control action" });
         return;
@@ -1329,6 +1148,7 @@ function routeRequest(req, res, state) {
 }
 
 function broadcast(state, eventName, payload) {
+  if (!state.clients.size) return;
   const data = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
   for (const client of state.clients) {
     client.write(data);
@@ -1393,7 +1213,14 @@ function openOutcome(event) {
     13: ["EACCES", "Permission denied"],
     20: ["ENOTDIR", "Not a directory"],
     24: ["EMFILE", "Too many open files"],
-    36: ["ENAMETOOLONG", "File name too long"]
+    36: ["ENAMETOOLONG", "File name too long"],
+    9: ["EBADF", "Bad file descriptor"],
+    17: ["EEXIST", "File exists"],
+    28: ["ENOSPC", "No space left on device"],
+    32: ["EPIPE", "Broken pipe"],
+    101: ["ENETUNREACH", "Network unreachable"],
+    110: ["ETIMEDOUT", "Connection timed out"],
+    111: ["ECONNREFUSED", "Connection refused"]
   };
   const [name, description] = errors[errno] || [`errno ${errno}`, "File open failed"];
   return { status: "failed", label: `${name} (${errno}): ${description}` };
@@ -1616,12 +1443,14 @@ function summarize(rows) {
     .sort((a, b) => Number(/(^|\/)\.git\//.test(a.file)) - Number(/(^|\/)\.git\//.test(b.file)) || b.bytes - a.bytes);
   return {
     counts, opens, failedExecs, unmatched, written,
-    files: [...files.values()].sort(byCount), programs: [...programs.values()].sort(byCount),
+    files: [...files.values()].sort((a,b) => {
+      const system = f => /^\/(etc|usr|lib|proc|dev|sys|opt)\//.test(f.file);
+      return Number(system(a)) - Number(system(b)) || byCount(a,b);
+    }), programs: [...programs.values()].sort(byCount),
     network: [...network.values()].sort((a, b) => b.connects - a.connects),
     failures: [...failures.values()].sort((a, b) => Number(a.probe) - Number(b.probe) || byCount(a, b))
   };
 }
-
 
 function renderHtml() {
   return `<!doctype html>
@@ -3788,4 +3617,4 @@ function renderHtml() {
 </html>`;
 }
 
-module.exports = { createState, handleTraceRecord, buildSnapshot, clearTraceState, openOutcome, renderHtml, analyzeCapture, summarize, parseCapture };
+module.exports = { createState, handleTraceRecord, buildSnapshot, clearTraceState, openOutcome, renderHtml, analyzeCapture, summarize, parseCapture, beginSource };
