@@ -81,7 +81,33 @@ jobs:
           set -euo pipefail
           packages=(dist/runtime/ebpf-tracker-runtime_*_${{ matrix.arch }}.deb)
           [[ "${#packages[@]}" -eq 1 && -f "${packages[0]}" ]]
+          (cd dist/runtime && sha256sum --strict -c SHA256SUMS.runtime)
           bash scripts/in-container-smoke.sh --package "${packages[0]}" --output-dir target/in-container-evidence
+
+      - name: Preserve the first capture across a second Axum run
+        if: matrix.arch == 'amd64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          receipt=target/m3-evidence
+          mkdir "$receipt"
+          first=target/in-container-evidence/events.jsonl
+          second=target/in-container-evidence-second/events.jsonl
+          sha256sum "$first" > "$receipt/first-before.sha256"
+          packages=(dist/runtime/ebpf-tracker-runtime_*_amd64.deb)
+          bash scripts/in-container-smoke.sh --package "${packages[0]}" --output-dir "$(dirname "$second")"
+          sha256sum --strict -c "$receipt/first-before.sha256"
+          sha256sum "$first" "$second" > "$receipt/after.sha256"
+          if cmp -s "$first" "$second"; then echo 'Expected independent recordings' >&2; exit 1; fi
+          for capture in "$first" "$second"; do
+            project=$(cat "$(dirname "$capture")/compose-project.txt")
+            label="label=com.docker.compose.project=$project"
+            containers=$(docker ps -aq --filter "$label")
+            networks=$(docker network ls -q --filter "$label")
+            volumes=$(docker volume ls -q --filter "$label")
+            [[ -z "$containers$networks$volumes" ]]
+          done
+          cp dist/runtime/SHA256SUMS.runtime "$receipt/package.sha256"
 
       - name: Install Rust for the replay CLI
         uses: dtolnay/rust-toolchain@stable
@@ -93,16 +119,25 @@ jobs:
           package-manager-cache: false
 
       - name: Replay the actual API capture without Docker
+        env:
+          DOCKER_HOST: unix:///nonexistent-m3-docker.sock
         run: |
           cargo build --locked --bin ebpf-tracker
-          bash scripts/replay-smoke.sh --tracker target/debug/ebpf-tracker --trace target/in-container-evidence/events.jsonl
+          replay=(bash scripts/replay-smoke.sh --tracker target/debug/ebpf-tracker)
+          if [[ "${{ matrix.arch }}" == amd64 ]]; then
+            "${replay[@]}" --trace target/in-container-evidence/events.jsonl --axum-receipt target/m3-evidence/first.json
+            "${replay[@]}" --trace target/in-container-evidence-second/events.jsonl --axum-receipt target/m3-evidence/second.json
+            sha256sum --strict -c target/m3-evidence/after.sha256
+          else
+            "${replay[@]}" --trace target/in-container-evidence/events.jsonl
+          fi
 
       - name: Preserve container acceptance evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: in-container-alpha-evidence-${{ matrix.arch }}
-          path: target/in-container-evidence/
+          path: ${{ matrix.arch == 'amd64' && 'target/m3-evidence/' || 'target/in-container-evidence/' }}
           if-no-files-found: ignore
           retention-days: 7
 

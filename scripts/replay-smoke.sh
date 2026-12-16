@@ -5,11 +5,12 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "${script_dir}/.." && pwd)"
 tracker="${repo_root}/target/debug/ebpf-tracker"
 trace_file=""
+axum_receipt=""
 example=0
 require_embedded=0
 
 usage() {
-    echo 'Usage: bash scripts/replay-smoke.sh [--tracker <binary>] [--trace <capture.jsonl> | --example] [--require-embedded]'
+    echo 'Usage: bash scripts/replay-smoke.sh [--tracker <binary>] [--trace <capture.jsonl> [--axum-receipt <file>] | --example] [--require-embedded]'
     echo 'Verify root CLI replay from a temporary directory with Docker blocked.'
 }
 
@@ -21,12 +22,14 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --example) example=1; shift ;;
+    --axum-receipt) [[ $# -ge 2 && -n "$2" ]] || { usage >&2; exit 1; }; axum_receipt="$2"; shift 2 ;;
     --require-embedded) require_embedded=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 1 ;;
   esac
 done
 [[ "${example}" == 0 || -z "${trace_file}" ]] || { usage >&2; exit 1; }
+[[ -z "${axum_receipt}" || -n "${trace_file}" ]] || { usage >&2; exit 1; }
 
 command -v node >/dev/null || { echo 'replay-smoke: Node.js is required' >&2; exit 1; }
 [[ -x "${tracker}" ]] || { echo "replay-smoke: build the tracker first or supply --tracker: ${tracker}" >&2; exit 1; }
@@ -35,8 +38,9 @@ if [[ "${example}" == 0 ]]; then
   node --test "${repo_root}/crates/ebpf-tracker-viewer/tests/open-outcomes.test.cjs"
 fi
 
-node - "${repo_root}" "${tracker}" "${trace_file}" "${require_embedded}" "${example}" <<'NODE'
+node - "${repo_root}" "${tracker}" "${trace_file}" "${require_embedded}" "${example}" "${axum_receipt}" <<'NODE'
 const assert = require('assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('fs');
 const http = require('http');
 const net = require('net');
@@ -44,7 +48,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
-const [repoRoot, trackerArg, traceArg, requireEmbedded, exampleFlag] = process.argv.slice(2);
+const [repoRoot, trackerArg, traceArg, requireEmbedded, exampleFlag, receiptPath] = process.argv.slice(2);
 const example = exampleFlag === '1';
 const tracker = path.resolve(trackerArg);
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'ebpf-tracker-replay-smoke-'));
@@ -75,9 +79,9 @@ async function main() {
   for (const opener of ['open', 'xdg-open']) {
     fs.writeFileSync(path.join(bin, opener), '#!/bin/sh\nexit 0\n', {mode: 0o755});
   }
-  const trace = path.join(temporary, 'trace with spaces.jsonl');
-  if (!example) {
-    fs.copyFileSync(traceArg ? path.resolve(traceArg) : path.join(repoRoot, 'crates/ebpf-tracker-viewer/demo-library/session-io-demo.jsonl'), trace);
+  const trace = traceArg ? fs.realpathSync(traceArg) : path.join(temporary, 'trace with spaces.jsonl');
+  if (!example && !traceArg) {
+    fs.copyFileSync(path.join(repoRoot, 'crates/ebpf-tracker-viewer/demo-library/session-io-demo.jsonl'), trace);
   }
 
   const listener = net.createServer();
@@ -102,14 +106,15 @@ async function main() {
   child.stderr.on('data', record);
 
   const deadline = Date.now() + 20000;
-  let result;
+  let result, viewerUrl, receipt;
   while (Date.now() < deadline) {
     if (spawnError) throw spawnError;
     if (child.exitCode !== null || child.signalCode !== null) throw new Error('root replay exited before verification');
     const announced = output.match(/live trace viewer on (http:\/\/127\.0\.0\.1:\d+)/);
     if (announced) {
+      viewerUrl = announced[1];
       try {
-        result = await snapshot(announced[1]);
+        result = await snapshot(viewerUrl);
         if (result.tracerEnded && result.progress.emitted === result.progress.total) break;
       } catch (_) { /* Retry while the viewer starts. */ }
     }
@@ -132,6 +137,7 @@ async function main() {
       event.open_outcome.status === 'succeeded'));
     assert.ok(result.library.some(entry => entry.id === 'bundled:axum-missing-file'));
   } else if (traceArg) {
+    assert.equal(result.command[1], trace, 'viewer must open the supplied capture path');
     for (const kind of ['open_at', 'connect', 'write']) {
       assert.ok(result.counters[kind] > 0, `saved capture replay must contain ${kind}`);
     }
@@ -157,6 +163,37 @@ async function main() {
       assert.equal(result.recentOpenFailures.filter(event => event.file === '/data/fixture-missing-input.txt').length,
         fixtureMissing.length, 'the Axum missing-file failures must remain visible after shutdown');
     }
+    if (receiptPath) {
+      const missing = result.recentOpenFailures.find(e => e.comm === 'axum-worker' &&
+        e.file === '/data/fixture-missing-input.txt' && e.return_value === -2 && e.errno === 2);
+      assert.ok(missing, 'replay must identify the worker and its ENOENT result');
+      assert.match(missing.text, /ENOENT \(2\)/);
+      // The final snapshot only retains the latest 24 events. Inspect earlier
+      // replay frames through the same backward control exposed in the viewer.
+      let frame = result;
+      const isControl = e => e.comm === 'axum-worker' && e.pid === missing.pid &&
+        e.file === '/data/file-open-control.txt' && e.open_outcome?.status === 'succeeded' &&
+        e.errno === 0 && e.return_value >= 0;
+      let control = frame.recentEvents.find(isControl);
+      while (!control && frame.progress.emitted > 0) {
+        const previous = frame.progress.emitted;
+        const response = await fetch(viewerUrl + '/control', {
+          method: 'POST', body: JSON.stringify({ action: 'backward', count: 16 }),
+          signal: AbortSignal.timeout(2000),
+        });
+        assert.ok(response.ok && (await response.json()).ok, 'viewer rewind failed');
+        frame = await snapshot(viewerUrl);
+        assert.equal(frame.progress.emitted, Math.max(0, previous - 16));
+        control = frame.recentEvents.find(isControl);
+      }
+      assert.ok(control, 'replay must show a successful worker control open');
+      const row = ({comm, pid, file, return_value, errno}) => ({comm, pid, file, return_value, errno});
+      receipt = {
+        sha256: createHash('sha256').update(fs.readFileSync(trace)).digest('hex'),
+        records: result.progress.total, open_outcomes: result.openOutcomes,
+        missing: row(missing), control: row(control),
+      };
+    }
   } else {
     assert.equal(result.counters.open_at, 2);
     assert.equal(result.counters.connect, 1);
@@ -179,6 +216,7 @@ async function main() {
     }
     console.log('[replay-smoke] verified embedded viewer assets from the installed binary');
   }
+  if (receipt) fs.writeFileSync(receiptPath, JSON.stringify(receipt, null, 2) + '\n', {flag: 'wx'});
   console.log('[replay-smoke] PASS: root CLI replay, external directory, saved records, no Docker');
 }
 
