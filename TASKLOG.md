@@ -29,6 +29,10 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 - 2026-12-14 | Capture original desktop and phone baselines | Screenshot agent | Completed | `output/playwright/before/`
 - 2026-12-14 | Cross-check trace attribution and outcome semantics | Data reviewer | Completed | Viewer tests and review note
 
+### First Trace M3
+
+- 2026-12-19 | Task: Capture the Axum/PostgreSQL fixture twice on the native amd64 runner and replay both captures offline (draft pull request #7) | Owner: Claude | Status: completed. Brought up to date with `main`; CI passed on `f6baf78`. Review notes fixed in the follow-up commit: full evidence upload on failure for both architectures, two checks that could not fail removed, release replay callers checked. | Output: `.github/workflows/ci.yml`, `scripts/replay-smoke.sh`, `scripts/in-container-smoke.sh`, `CHANGELOG.md`, `TASKLOG.md`
+
 ### Alpha.6 release
 
 - 2026-12-14 | Task: Publish the capture-trust, application-identity, collector-version and no-BTF changes as alpha.6 | Owner: Claude Code | Status: release preparation. CI on `main` passed at `957f314` before the version bump. | Output: tagged release, public archives and alpha validation record
@@ -128,6 +132,10 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 - 2026-03-25 | Task: Evaluate and scope `aws-ecs` attach support for EC2 launch type after the EKS path is stable | Owner: Codex | Status: deferred during focused alpha | Output: `docs/alpha-scope.md`
 
 ## Completed
+
+### Catalog example
+
+- 2026-12-19 | Task: Bring the disposable Axum catalog example from #9 onto `main` | Owner: Claude | Status: completed | Output: `examples/axum-catalog`, `examples/README.md`, the workflow table in `README.md`. Review notes on #19 fixed: `.github/workflows/catalog-example.yml` runs the example on GitHub's native amd64 runner, the README names the images it leaves behind and the runtime pin, and the Dockerfile frontend is pinned by digest
 
 ### Open-Source Alpha Hardening
 

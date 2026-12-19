@@ -3,6 +3,14 @@
 This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
+### Added
+- Add an [Axum catalog example](examples/axum-catalog/README.md) that records
+  two bounded sessions in disposable containers on native amd64 Linux, compares
+  successful and missing opens and verifies both saved recordings offline. A
+  CI workflow runs it on GitHub's native amd64 runner.
+
+### Changed
+
 - The trace reader replaces the matrix dashboard. Removed: the matrix animation, the counter tiles, the process bars and session journey map, the sponsor and branding card, the formatted dataset panel (live mode now shows the dataset status as JSON in its diagnostics), the fast-forward button and the jump-size knob.
 - Replay now keeps the recorded time between records, scaled by the chosen speed, so a long pause in a capture is a long pause on screen. Before, each gap between records was shortened or stretched to 40 to 350 ms. `--interval-ms` still plays records at a fixed interval.
 - The viewer's `/events` stream uses new event names. `snapshot` became `capture` (sent on connect and when the trace changes) and `position` (progress and replay state), `event` and `aggregate` became `record`, and `stderr` became `diagnostics`, which carries the last 8,192 characters of output. `status` is now sent only when the viewer stops.
@@ -24,6 +32,7 @@ This file tracks notable repo changes in progress on this branch.
 - Replay keeps the original event clock through pause, step and seek. Live history is bounded separately from cumulative snapshot counts.
 - The public explorer now compares two recorded network writes alongside the bundled Axum example. It also shows database pooling and coding agent cases with alpha.6 guides.
 - Viewer analysis groups every program, failed open and address, tracks writes by PID and descriptor and distinguishes pending connections from failed attempts.
+- CI: the native amd64 `in-container-alpha` job captures the Axum/PostgreSQL fixture twice in a row with the same runtime package, replays both offline with Docker unreachable, and checks that replay leaves both captures unchanged. The job keeps both captures, their logs and the replay receipts as a CI artifact, also when it fails.
 
 ## v0.2.0-alpha.6 - 2026-12-14
 

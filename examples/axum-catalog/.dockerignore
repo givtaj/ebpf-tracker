@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!debian.sources
+!Cargo.toml
+!Cargo.lock
+!src/
+!src/main.rs
+!fixtures/
+!fixtures/control.txt
