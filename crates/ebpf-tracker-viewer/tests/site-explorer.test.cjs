@@ -42,5 +42,5 @@ test("site examples need no connection and point to the documented release", () 
   assert.match(html, /connect-src 'none'/);
   const links = [...html.matchAll(/href="https:\/\/github.com\/givtaj\/ebpf-tracker\/(?:blob|releases\/tag)\/([^"/]+)/g)];
   assert.ok(links.length >= 4);
-  for (const link of links) assert.equal(link[1], "v0.2.0-alpha.6");
+  for (const link of links) assert.equal(link[1], "v0.2.0-alpha.7");
 });

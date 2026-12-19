@@ -5,14 +5,14 @@
 Find out which file a containerized Rust API tried to open and what Linux returned.
 The Axum-on-Docker alpha records selected system calls from one API process tree
 during a development or CI session. Save the trace as JSON Lines and inspect it
-locally after the container stops. [Download alpha.6](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.6)
+locally after the container stops. [Download alpha.7](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.7)
 
 ## Try a missing-file investigation
 
-With the alpha.6 host CLI on your PATH and Node.js installed, run this from
+With the alpha.7 host CLI on your PATH and Node.js installed, run this from
 any directory. The binary includes the viewer and a synthetic trace, so you
 can explore the example offline without a checkout, Docker or tracing privileges.
-[Install the host CLI](https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.6/docs/cli.md#install)
+[Install the host CLI](https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.7/docs/cli.md#install)
 
 ```sh
 ebpf-tracker replay --example
@@ -23,33 +23,27 @@ inside the extracted directory.
 
 Open the loopback URL printed in your terminal and select **Inspect failed
 file opens**. Find `axum-worker` and `/data/fixture-missing-input.txt`. Linux returned
-`-2` (`ENOENT`, no such file or directory). Under **Recent Events**, compare
-`/data/file-open-control.txt`, which opened successfully. Press Ctrl-C in the
-terminal to close the viewer. [Inspect the two open records](./crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl)
+`-2` (`ENOENT`, no such file or directory). Choose **Compare with control** to
+see `/data/file-open-control.txt`, which opened successfully. Press Ctrl-C in
+the terminal to close the viewer. [Inspect the two open records](./crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl)
 
-![Failed File Opens shows one successful open and one failure. The axum-worker failure row gives the missing path, ENOENT and return value -2.](./docs/images/failed-file-opens.png)
+![The trace reader shows the two Axum opens, their capture times and the missing path.](./docs/images/trace-reader.png)
 
-### Try the redesigned viewer from source
+From alpha.7 this trace reader, with a whole-session timeline, an interactive
+session map, capture health and an event inspector, replaces the matrix
+dashboard. The matrix animation, counter tiles, process bars, journey map,
+branding card and fast-forward controls are gone. Choose **Session map** and
+select a file or connection to inspect its calls. To compare two saved
+captures, replay the first file and select **Compare** to open the second in
+your browser.
+[Explore the controls and export a standalone HTML report](./crates/ebpf-tracker-viewer/README.md#read-a-capture).
 
-The checkout adds a whole-session timeline, interactive session map, capture
-health and an event inspector. This trace reader replaces the matrix
-dashboard, whose animation, counter tiles, process bars, journey map, branding
-card and fast-forward controls are gone. The published alpha.6 binary shown
-above has the earlier interface.
-Use Node.js to try the same example from this checkout.
+Without the CLI, run the same example from a checkout with Node.js:
 
 ```sh
 node crates/ebpf-tracker-viewer/assets/live-trace-matrix.js \
   --replay crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl
 ```
-
-Choose **Inspect failed file opens** and **Compare with control** to see
-both kernel results. Choose **Session map** and select a file or connection
-to inspect its calls. To compare two saved captures, replay the first file
-and select **Compare** to open the second in your browser.
-[Explore the controls and export a standalone HTML report](./crates/ebpf-tracker-viewer/README.md#read-a-capture).
-
-![The source viewer shows the two Axum opens, their capture times and the missing path.](./docs/images/trace-reader.png)
 
 ## Choose a workflow
 

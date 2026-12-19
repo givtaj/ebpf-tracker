@@ -37,8 +37,7 @@ viewer stays available for comparison.
 
 ## Read a capture
 
-The trace reader, available from this checkout, replaces the matrix
-dashboard: the matrix animation, counter tiles, process bars, session journey
+From alpha.7 the trace reader replaces the matrix dashboard: the matrix animation, counter tiles, process bars, session journey
 map, sponsor and branding card, formatted dataset panel, fast-forward button
 and jump-size knob are gone. The header counts
 syscalls. Session headers and aggregates set the time bounds but do not add
@@ -66,9 +65,10 @@ for CLI tools. Its recent lists are separate from the full event browser.
   skipped input lines separately, with the first one's line number in the
   original file, counting from 1 and including blank lines. Replay prints the
   same count in the terminal and keeps the readable records on either side.
-  A session `.log` mixes program output with trace records, so its replay
-  counts each output line as skipped and shows the health badge in red even
-  when no record is damaged. Missing health metrics remain unknown.
+  In a session `.log`, which mixes program output with trace records, the
+  reader passes over program output and application JSON. It counts only a
+  line that starts with `{` but is not valid JSON, such as a cut-off record.
+  Missing health metrics remain unknown.
 - **Timeline** starts with a closer view of the activity when the end of the
   session is quiet. The strip below the lanes shows the full session, with
   the visible range outlined. Switch between **Full session** and **Fit

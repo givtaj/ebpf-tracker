@@ -70,6 +70,19 @@ test("a leading UTF-8 byte-order mark does not cost the first record", () => {
   assert.equal(skipped, 0);
 });
 
+// Ported from #9 (3e84fff). Only a file named .log gets the mixed-log rule.
+test("mixed logs ignore application chatter but report a truncated trace record", () => {
+  const before = syscall("open_at", -2, { file: "/data/input.txt" });
+  const after = syscall("open_at", 3, { file: "/data/input.txt" });
+  const text = [
+    "#5 [builder 1/2] RUN cargo build", JSON.stringify(before),
+    "application listening on port 8080", "", '{"type":"syscall","kind":"open_at"',
+    '{"level":"info","message":"request complete"}', JSON.stringify(after)
+  ].join("\n");
+  assert.deepEqual(parseCapture(text, null, "capture.log"), { records: [before, after], skipped: 1, firstSkippedLine: 5 });
+  assert.deepEqual(parseCapture(text, null, "capture.jsonl"), { records: [before, after], skipped: 4, firstSkippedLine: 1 });
+});
+
 test("all bundled fixtures keep every syscall, including legacy unknowns", () => {
   const directory = path.join(__dirname, "../demo-library");
   for (const name of readdirSync(directory).filter(name => name.endsWith(".jsonl"))) {

@@ -707,7 +707,7 @@ function startTracer(options, state, generation, onEnd) {
 }
 
 function startReplay(options, capture, state, generation, onEnd) {
-  const { records, skipped, firstSkippedLine } = parseCapture(capture.bytes.toString("utf8"), options.focusComm);
+  const { records, skipped, firstSkippedLine } = parseCapture(capture.bytes.toString("utf8"), options.focusComm, options.replayFile);
   state.records = records;
   state.skipped = skipped;
   state.firstSkippedLine = firstSkippedLine;
@@ -1332,20 +1332,24 @@ function isNoiseBasename(file) {
 
 // Shared by the browser, offline reports and Node tests. Preserve record order:
 // a write can follow a connect within the very same millisecond.
-function parseCapture(text, focusComm) {
+// A session .log mixes program output, and maybe application JSON, with the
+// records. There only a line that starts with "{" but is not JSON is skipped.
+function parseCapture(text, focusComm, fileName = "") {
+  const mixedLog = /\.log$/i.test(fileName);
   const records = [];
   let skipped = 0;
   let firstSkippedLine = null;
   for (const [index, line] of text.split(/\r?\n/).entries()) {
     const trimmed = line.trim(); // Also drops a leading UTF-8 byte-order mark.
-    if (!trimmed) continue;
-    let record = null;
+    if (!trimmed || (mixedLog && !trimmed.startsWith("{"))) continue;
+    let record;
     try {
       record = JSON.parse(trimmed);
     } catch {
       // Counted below. Later records in the file are still read.
     }
     if (!isTraceRecord(record)) {
+      if (mixedLog && record !== undefined) continue; // Application JSON.
       skipped++;
       firstSkippedLine ??= index + 1; // Counts from 1, including blank lines.
       continue;
@@ -3819,7 +3823,7 @@ function traceReader(report) {
     if (!file) return;
     const current = source;
     try {
-      const { records, skipped } = parseCapture(await file.text());
+      const { records, skipped } = parseCapture(await file.text(), null, file.name);
       if (current !== source) return;
       if (!records.length) throw new Error("No trace records in this file.");
       comparison = { name:file.name, trace:analyzeCapture(records), skipped };

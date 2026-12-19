@@ -11,7 +11,7 @@ if (!input || !output || path.resolve(input) === path.resolve(output)) {
   console.error("usage: node scripts/render-trace-report.js <trace.jsonl> <report.html> [focus-comm]");
   process.exit(1);
 }
-const capture = parseCapture(fs.readFileSync(input, "utf8"));
+const capture = parseCapture(fs.readFileSync(input, "utf8"), null, input);
 if (!capture.records.length) {
   console.error("No trace records found.");
   process.exit(1);

@@ -1,6 +1,6 @@
 # Axum In-Container Alpha
 
-Release line: `0.2.0-alpha.6`. See [alpha validation](./alpha-validation.md)
+Release line: `0.2.0-alpha.7`. See [alpha validation](./alpha-validation.md)
 for publication status and exact-artifact evidence. The selected workflow installs a
 native tracing agent inside an existing Bookworm application image and starts
 the Axum API through that agent. Roots supplied the reference Docker layout;
