@@ -1,0 +1,22 @@
+// Bytes sent to a descriptor with the SYSCALL syscall. The agent stamps out
+// one copy of this template for write, and one each for the other calls that
+// send bytes where the kernel has them. Every copy prints `write`, so the
+// record kind is the same whichever call the program used.
+
+tracepoint:syscalls:sys_enter_SYSCALL
+/@agent_tids[tid] && pid != cpid/
+{
+  // The result is only known when the call returns, and the descriptor only
+  // now. Each thread has at most one call in flight.
+  @agent_pending[tid] = (int64)((((uint64)args->fd & 0xffffffff) << 8) | 4);
+}
+
+tracepoint:syscalls:sys_exit_SYSCALL
+/@agent_tids[tid] && pid != cpid && (@agent_pending[tid] & 0xff) == 4/
+{
+  // The result is the number of bytes the kernel took, or a negative errno.
+  // It is a 64-bit number, and a plain %d would print its low 32 bits.
+  printf("write pid=%d return_value=%ld fd=%d comm=%-15s\n", pid, args->ret, (@agent_pending[tid] >> 8) & 0xffffffff, comm);
+  @agent_seen_write = count();
+  delete(@agent_pending[tid]);
+}

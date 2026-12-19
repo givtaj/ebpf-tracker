@@ -659,7 +659,9 @@ function describeEvent(event) {
       };
     case "connect":
       return {
-        title: `socket connect on fd ${event.fd ?? "?"}`,
+        title: typeof event.address === "string" && event.address
+          ? `socket connect to ${shortPath(event.address)}`
+          : `socket connect on fd ${event.fd ?? "?"}`,
         subtitle: `connect by ${event.comm || "unknown"} pid ${event.pid || "?"}`
       };
     case "execve":

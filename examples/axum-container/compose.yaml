@@ -19,6 +19,15 @@ services:
       context: ${FIXTURE_CONTEXT:?set FIXTURE_CONTEXT}
     privileged: true
     pid: host
+    # A group from outside the image, the way an operator grants one. The
+    # agent has to hand it on to the application.
+    group_add:
+      - "4242"
+    # A limit from outside the image, the way an operator sets one. The
+    # collector lifts its own limit on locked memory, and the application
+    # must still get this one.
+    ulimits:
+      memlock: 4194304
     environment:
       DATABASE_URL: postgresql://fixture:fixture-only-password@postgres:5432/fixture
     depends_on:

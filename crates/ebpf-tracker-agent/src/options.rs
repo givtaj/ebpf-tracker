@@ -4,9 +4,20 @@ use std::path::PathBuf;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) struct Options {
     pub app_user: String,
-    pub output: PathBuf,
+    pub output: Output,
     pub shutdown_timeout: u64,
     pub command: Vec<String>,
+}
+
+/// Where the capture goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) enum Output {
+    /// A new file at exactly this path. An existing file is refused.
+    File(PathBuf),
+    /// A new file in this directory, named for the run by the agent, so a
+    /// restart never meets the capture of the run before it.
+    Directory(PathBuf),
 }
 
 #[derive(Debug)]
@@ -29,14 +40,24 @@ pub(crate) fn parse(args: Vec<String>) -> Result<Outcome, String> {
                 index += 1;
                 break;
             }
-            option @ ("--app-user" | "--output" | "--shutdown-timeout") => {
+            option @ ("--app-user" | "--output" | "--output-dir" | "--shutdown-timeout") => {
                 let value = args
                     .get(index + 1)
                     .filter(|value| !value.is_empty())
                     .ok_or_else(|| format!("missing value for {option}"))?;
                 match option {
                     "--app-user" => app_user = Some(value.clone()),
-                    "--output" => output = Some(PathBuf::from(value)),
+                    "--output" | "--output-dir" => {
+                        if output.is_some() {
+                            return Err("give --output or --output-dir once, not both".into());
+                        }
+                        let path = PathBuf::from(value);
+                        output = Some(if option == "--output" {
+                            Output::File(path)
+                        } else {
+                            Output::Directory(path)
+                        });
+                    }
                     _ => {
                         shutdown_timeout = value
                             .parse::<u64>()
@@ -58,7 +79,7 @@ pub(crate) fn parse(args: Vec<String>) -> Result<Outcome, String> {
     }
     Ok(Outcome::Run(Options {
         app_user: app_user.ok_or("--app-user is required")?,
-        output: output.ok_or("--output is required")?,
+        output: output.ok_or("--output or --output-dir is required")?,
         shutdown_timeout,
         command,
     }))
@@ -91,6 +112,33 @@ mod tests {
             args(&["/app/api", "--version", "two words", "$(false)"])
         );
         assert_eq!(options.shutdown_timeout, 10);
+        assert_eq!(options.output, Output::File("/traces/run.jsonl".into()));
+    }
+    #[test]
+    fn a_capture_goes_to_one_named_file_or_into_one_directory() {
+        let parse_output = |output: &[&str]| {
+            let mut input = args(&["--app-user", "roots"]);
+            input.extend(args(output));
+            input.extend(args(&["--", "true"]));
+            parse(input).map(|outcome| match outcome {
+                Outcome::Run(options) => options.output,
+                _ => panic!(),
+            })
+        };
+        assert_eq!(
+            parse_output(&["--output-dir", "/traces"]).unwrap(),
+            Output::Directory("/traces".into())
+        );
+        assert!(parse_output(&[]).is_err());
+        assert!(parse_output(&["--output-dir"]).is_err());
+        for both in [
+            ["--output", "a", "--output-dir", "b"],
+            ["--output-dir", "b", "--output", "a"],
+            ["--output", "a", "--output", "b"],
+            ["--output-dir", "a", "--output-dir", "b"],
+        ] {
+            assert!(parse_output(&both).is_err());
+        }
     }
     #[test]
     fn missing_required_arguments_and_invalid_timeout_are_rejected() {

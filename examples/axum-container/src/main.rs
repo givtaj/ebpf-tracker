@@ -6,6 +6,9 @@ use tokio_postgres::NoTls;
 const FILE_OPEN_CONTROL: &str = "/data/file-open-control.txt";
 const FILE_OPEN_CONTROL_CONTENT: &str = "fixture-file-open-control\n";
 const MISSING_FILE: &str = "/data/fixture-missing-input.txt";
+// The image makes this file readable only through a supplementary group of
+// the application's account.
+const GROUP_FILE: &str = "/etc/fixture-group-file.txt";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Exercise the original application thread before Tokio creates workers.
@@ -69,7 +72,36 @@ async fn identity() -> Result<Json<Value>, (StatusCode, String)> {
         .lines()
         .filter_map(|line| line.split_once(':').map(|(key, value)| (key, value.trim())))
         .collect();
-    Ok(Json(json!({"pid": std::process::id(), "status": fields})))
+    // Whether the launcher kept the application's own identity: the variables
+    // that describe an account, and a read that needs a supplementary group.
+    let environment: BTreeMap<&str, Option<String>> = ["HOME", "USER", "LOGNAME"]
+        .into_iter()
+        .map(|name| (name, env::var(name).ok()))
+        .collect();
+    // Whether the application can open its error output again by name, which
+    // is how a server logs that is told to write to /dev/stderr. The runtime
+    // made that output as root, outside the container.
+    let error_output_by_name = match fs::OpenOptions::new().write(true).open("/dev/stderr") {
+        Ok(_) => Value::Bool(true),
+        Err(error) => Value::String(error.to_string()),
+    };
+    // The limit on locked memory that the application runs with, soft and
+    // hard. The collector lifts its own before it starts the application,
+    // which must still get the one its container was given.
+    let limits = fs::read_to_string("/proc/self/limits").map_err(internal_error)?;
+    let locked_memory_limit: Vec<&str> = limits
+        .lines()
+        .find_map(|line| line.strip_prefix("Max locked memory"))
+        .map(|values| values.split_whitespace().take(2).collect())
+        .unwrap_or_default();
+    Ok(Json(json!({
+        "pid": std::process::id(),
+        "status": fields,
+        "environment": environment,
+        "group_file": fs::read_to_string(GROUP_FILE).ok(),
+        "error_output_by_name": error_output_by_name,
+        "locked_memory_limit": locked_memory_limit,
+    })))
 }
 
 async fn exercise() -> Result<Json<Value>, (StatusCode, String)> {

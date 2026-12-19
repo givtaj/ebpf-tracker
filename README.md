@@ -1,16 +1,18 @@
 # ebpf-tracker
 
+[Website](https://ebpf-tracker.givtaj.workers.dev/) · [Case study](https://givtaj.github.io/projects/ebpf-tracker/)
+
 Find out which file a containerized Rust API tried to open and what Linux returned.
 The Axum-on-Docker alpha records selected system calls from one API process tree
 during a development or CI session. Save the trace as JSON Lines and inspect it
-locally after the container stops. [Download alpha.5](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.5)
+locally after the container stops. [Download alpha.6](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.6)
 
 ## Try a missing-file investigation
 
-With the alpha.5 host CLI on your PATH and Node.js installed, run this from
+With the alpha.6 host CLI on your PATH and Node.js installed, run this from
 any directory. The binary includes the viewer and a synthetic trace, so you
 can explore the example offline without a checkout, Docker or tracing privileges.
-[Install the host CLI](https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.5/docs/cli.md#install)
+[Install the host CLI](https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.6/docs/cli.md#install)
 
 ```sh
 ebpf-tracker replay --example
@@ -38,7 +40,7 @@ node crates/ebpf-tracker-viewer/assets/live-trace-matrix.js \
 
 | What do you want to do? | What you need | Start here |
 | --- | --- | --- |
-| Inspect a saved capture | Host CLI and Node.js. Alpha.5 has CLI archives for Linux x86_64 and Intel macOS. On Apple Silicon you can use the Node.js command above or build the CLI from source. | [Replay controls](./docs/cli.md#dashboard-demo-and-replay) |
+| Inspect a saved capture | Host CLI and Node.js. Alpha.6 has CLI archives for Linux x86_64 and Intel macOS. On Apple Silicon you can use the Node.js command above or build the CLI from source. | [Replay controls](./docs/cli.md#dashboard-demo-and-replay) |
 | Reproduce the failed open with a real collector | An isolated, trusted Docker host with Linux kernel tracing, privileged containers and host PID access. The fixture runs its own Axum API and PostgreSQL. | [Run the Axum example](./examples/axum-container/README.md) |
 | Trace your own Axum API | Debian 12 Bookworm app image, existing non-root app user and the same isolated Docker setup. Choose the runtime package for native Linux amd64 or arm64. | [Install the agent and collect a trace](./docs/in-container.md) |
 | Trace a trusted Rust or Node command | The host CLI wraps the command in its own privileged Docker runtime and mounts the project read-write. | [Command tracing and configuration](./docs/cli.md#run-mode) |
@@ -50,8 +52,11 @@ The in-container agent starts the API as its existing non-root user and records
 the traced container stops the API and flushes the capture. From alpha.4 onward, a
 completed open includes the kernel return value and errno. Earlier captures
 and command-mode open attempts have **unknown** outcomes. A successful open
-establishes that a file descriptor was obtained. Request identity, file contents,
-remote addresses and HTTP latency are outside the capture. [Event format](./crates/ebpf-tracker-events/README.md)
+establishes that a file descriptor was obtained. Request identity, file contents
+and HTTP latency are outside the capture. From alpha.6, a `connect` record also
+holds the address the program connected to, and every capture closes with
+totals that say how many events it is missing.
+[Event format](./crates/ebpf-tracker-events/README.md)
 
 The tagged alpha.4 amd64 and arm64 release tests each recorded four missing-file
 failures and five successful control opens during the synthetic Axum test.

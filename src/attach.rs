@@ -1059,6 +1059,7 @@ fn parse_inspektor_gadget_json_record(
         fd,
         return_value: None,
         errno: None,
+        address: None,
     })
 }
 

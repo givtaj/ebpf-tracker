@@ -14,7 +14,7 @@ Usage: bash scripts/in-container-smoke.sh --package <runtime.deb> [--output-dir 
 
 Installs the actual package in an isolated Bookworm Axum app container and
 checks HTTP/PostgreSQL activity, missing-file diagnosis, tracing, app privilege
-drop, shutdown, exit status and scope. Requires a trusted Linux Docker host with privileged and
+drop, shutdown, exit status, scope and capture accuracy. Requires a trusted Linux Docker host with privileged and
 host-PID containers. No existing workloads or Docker cache are removed.
 Evidence is retained; --deb is an alias for --package.
 EOF
@@ -67,7 +67,7 @@ cleanup() {
     docker logs "${app_id}" >"${output_dir}/app.stdout.log" 2>"${output_dir}/app.stderr.log" || true
     docker cp "${app_id}:/traces/events.jsonl" "${output_dir}/events.jsonl" >/dev/null 2>&1 || true
   fi
-  for name in exit23 missing-command missing-permission nonroot-agent existing-output; do
+  for name in exit23 missing-command missing-permission nonroot-agent existing-output output-dir; do
     docker rm -f "${project}-${name}" >/dev/null 2>&1 || true
   done
   "${compose[@]}" logs --no-color >"${output_dir}/compose.log" 2>&1 || true
@@ -202,6 +202,19 @@ root = pathlib.Path(sys.argv[1])
 cases = dict(line.split() for line in (root / "negative-cases.txt").read_text().splitlines())
 (root / "negative-cases.json").write_text(json.dumps({key: int(value) for key, value in cases.items()}) + "\n")
 PY
+# A restart must not need the previous capture moved away. With --output-dir
+# each run writes a new file, so the second run here starts like the first.
+mkdir -p "${output_dir}/output-dir/traces"
+chmod 0777 "${output_dir}/output-dir/traces"
+for run in 1 2; do
+  docker run --rm --name "${project}-output-dir" --privileged --pid host \
+    --mount "type=bind,src=${output_dir}/output-dir/traces,dst=/traces" \
+    --entrypoint /usr/bin/ebpf-tracker-agent "${FIXTURE_IMAGE}" \
+    --app-user roots --output-dir /traces -- /bin/true \
+    >"${output_dir}/output-dir/stdout-${run}.log" 2>"${output_dir}/output-dir/stderr-${run}.log" \
+    || { cat "${output_dir}/output-dir/stderr-${run}.log" >&2; fail "output-dir: run ${run} did not exit 0"; }
+done
 bash "${script_dir}/test-agent-lifecycle.sh" --image "${FIXTURE_IMAGE}" --output-dir "${output_dir}/lifecycle"
+bash "${script_dir}/test-agent-capture.sh" --image "${FIXTURE_IMAGE}" --output-dir "${output_dir}/capture"
 python3 "${fixture_dir}/validate.py" "${output_dir}"
-printf 'in-container smoke: PASS: real package, Axum/PostgreSQL, missing-file diagnosis, trace isolation, privilege drop and lifecycle\n'
+printf 'in-container smoke: PASS: real package, Axum/PostgreSQL, missing-file diagnosis, trace isolation, application identity, privilege drop, lifecycle and capture accuracy\n'

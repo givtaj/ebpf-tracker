@@ -4,7 +4,7 @@ To see how a missing file appears in replay before running Docker, open the
 [two-event synthetic example](../../README.md#try-a-missing-file-investigation).
 The walkthrough below collects a new trace from the running API.
 
-The alpha.5 example deliberately returns HTTP 500 from
+The alpha.6 example deliberately returns HTTP 500 from
 `GET /missing-file` after trying to read `/data/fixture-missing-input.txt`.
 Its saved trace shows the API process, the file path, and the completed
 `open_at` result: `return_value: -2`, `errno: 2` (`ENOENT`). A successful read
@@ -28,16 +28,16 @@ then run the test (use `linux/arm64` and `_arm64.deb` on an ARM64 Docker host):
 ```bash
 bash scripts/build-runtime-deb.sh --platform linux/amd64 --output-dir dist/runtime
 bash scripts/in-container-smoke.sh \
-  --package dist/runtime/ebpf-tracker-runtime_0.2.0~alpha.5_amd64.deb \
-  --output-dir target/axum-missing-file-alpha5
+  --package dist/runtime/ebpf-tracker-runtime_0.2.0~alpha.6_amd64.deb \
+  --output-dir target/axum-missing-file-alpha6
 
 # Replay the completed capture after the test has stopped its containers.
 # Node.js is needed on the replay host; Docker is not needed for replay.
-cargo run --locked -- replay target/axum-missing-file-alpha5/events.jsonl
+cargo run --locked -- replay target/axum-missing-file-alpha6/events.jsonl
 ```
 
-This builds alpha.5 from the checkout. To exercise the released bytes instead,
-follow the [alpha.5 download and checksum recipe](../../docs/in-container.md#obtain-the-package)
+This builds alpha.6 from the checkout. To exercise the released bytes instead,
+follow the [alpha.6 download and checksum recipe](../../docs/in-container.md#obtain-the-package)
 and pass `--package vendor/ebpf-tracker-runtime.deb` to the smoke command.
 For native ARM64 source builds, change both the build platform and package
 suffix as described above. In replay, inspect **Failed File Opens** for
@@ -78,11 +78,65 @@ existing capture or start its workload. An unrelated container
 generates concurrent activity; Linux hosts additionally run a host noise
 process. Neither may appear in the workload trace.
 
+The fixture also checks that the agent leaves the application its identity.
+The image puts the application's account in a second group and makes one file
+readable only through it, and Compose adds a third group from outside. The
+API must report all three groups and its own `HOME`, and must read that file;
+the capture must show that open as a success. It must also open `/dev/stderr`
+again by name, which Docker created as root, and run with the limit on locked
+memory that Compose sets, which bpftrace lifts for itself.
+
 Additional real-collector checks send SIGINT to an application with a handler,
 verify a TERM-ignoring application is killed after its configured deadline, and
 kill only the test agent's own collector to require capture failure and workload
-shutdown. Captures and logs are retained for each case, and the test checks that
-the application process no longer exists.
+shutdown. Another sends SIGHUP and SIGUSR1 through the agent: the application
+must receive each one and the agent must keep running until SIGTERM. Captures
+and logs are retained for each case, and the test checks that the application
+process no longer exists. Two runs with `--output-dir` in one directory must
+each leave a complete capture under its own name.
+
+`scripts/test-agent-capture.sh` then traces eight small workloads that a
+tracer or a launcher can get wrong, with the same image. It checks every
+record and the closing totals of each capture:
+
+- `names` uses each syscall of the open family, a missing program, a `PATH`
+  search and a shell background job. It opens paths and sets process names
+  that contain a newline, spaces, `key=value` text and bytes that are not
+  UTF-8.
+- `threads` lets eight threads alternate opens that succeed and fail, then
+  replaces the process from a thread that is not its main thread. The image
+  carries a small `thread-cases` helper for this.
+- `sockets` sends bytes with `write`, `pwrite64`, `writev`, `sendto` and
+  `sendmsg` and lets one write fail. It connects to IPv4, IPv6, Unix path,
+  abstract Unix and netlink addresses, among them a refused port, a connect
+  that is still in progress, a 100-byte path, a name that holds a zero byte
+  and eight names that end at the last byte of a memory page.
+- `burst` makes 300,000 one-byte writes in a row. `burst-small-buffer` repeats
+  that with output buffers of eight pages while the agent is stopped, so that
+  nothing reads the events and most of them are certain to be lost. It
+  requires the loss to be reported.
+- `tasks` starts more children than a deliberately small task table holds and
+  requires the untracked ones to be counted.
+- `stderr-gone` does the same with an agent whose error output nobody reads,
+  so that no line the agent prints can be written. It requires the
+  application's exit status and a complete capture all the same.
+- `terminal` starts the agent on a terminal, as `docker run --interactive
+  --tty` does, and `scripts/run-agent-on-terminal.py` types there. The
+  application must be the job in front of that terminal, read a typed line,
+  and open its output and the terminal again by name. Ctrl-Z must then pause
+  its shell and the reader that shell waits for, and a continue sent to the
+  agent must let both go on.
+
+`capture/summary.json` records what each case measured, and
+`capture/host.json` the bpftrace release, CPU count and kernel it ran on. To
+run the same cases against a locally built agent without Docker, as root on a
+Linux host:
+
+```bash
+cargo build --release -p ebpf-tracker-agent
+sudo bash scripts/test-agent-capture.sh \
+  --agent target/release/ebpf-tracker-agent --output-dir target/agent-capture
+```
 
 The fixture uses its own Cargo workspace and committed lockfile. It does not
 depend on Roots source, data, or running services.

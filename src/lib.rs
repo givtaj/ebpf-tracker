@@ -179,7 +179,7 @@ const GENERATED_EXEC_PROBE: &str = r#"tracepoint:syscalls:sys_enter_execve
 const GENERATED_WRITE_PROBE: &str = r#"tracepoint:syscalls:sys_enter_write
 /@ebpf_tracker_workload_tids[tid]/
 {
-  printf("write comm=%s pid=%d bytes=%d\n", comm, pid, args->count);
+  printf("write comm=%s pid=%d bytes=%lu\n", comm, pid, args->count);
   @writes = count();
 }
 "#;

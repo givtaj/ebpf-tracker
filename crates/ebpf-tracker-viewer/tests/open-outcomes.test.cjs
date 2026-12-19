@@ -152,3 +152,28 @@ test("session journey never turns a failed or unknown open into a read", () => {
   ui.show(buildSnapshot(state));
   assert.match(ui.element("story-outcome-detail").textContent, /creation is not established/);
 });
+
+test("a connect shows where it went when the record says so, escaped, and its descriptor otherwise", () => {
+  const state = createState();
+  const connect = fields => ({ type: "syscall", kind: "connect", timestamp_unix_ms: 100, pid: 42,
+    comm: "axum-fixture", fd: 9, ...fields });
+  record(state, connect());
+  record(state, connect({ address: "127.0.0.1:5432", return_value: -115, errno: 115 }));
+  record(state, connect({ address: 'unix:/run/<img src=x onerror="alert(1)">', return_value: 0, errno: 0 }));
+  record(state, connect({ address: "", return_value: 0, errno: 0 }));
+  record(state, connect({ address: 5432 }));
+  const texts = buildSnapshot(state).recentEvents.map(event => event.text).reverse();
+  assert.deepEqual(texts, [
+    "axum-fixture connect fd=9",
+    "axum-fixture connect 127.0.0.1:5432",
+    'axum-fixture connect unix:/run/<img src=x onerror="alert(1)">',
+    "axum-fixture connect fd=9",
+    "axum-fixture connect fd=9"
+  ]);
+  const ui = browser();
+  ui.show(buildSnapshot(state));
+  const shown = ui.element("recent-events").innerHTML;
+  assert.ok(shown.includes("axum-fixture connect 127.0.0.1:5432"));
+  assert.ok(shown.includes('unix:/run/&lt;img src=x onerror=&quot;alert(1)&quot;&gt;'));
+  assert.equal(shown.includes("<img"), false);
+});

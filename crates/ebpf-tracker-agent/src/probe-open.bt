@@ -1,0 +1,25 @@
+// File opens made with the SYSCALL syscall, whose path argument is PATHFIELD.
+// The agent stamps out one copy of this template for openat, and one each for
+// open, openat2 and creat where the kernel has them. Every copy prints
+// `openat`, so the record kind stays `open_at` whichever call the program used.
+
+tracepoint:syscalls:sys_enter_SYSCALL
+/@agent_tids[tid] && pid != cpid/
+{
+  // Keep only the pointer. The path is read when the call returns, after the
+  // kernel has paged it in. Each thread has at most one call in flight, so
+  // the thread ID is the key and workers cannot take each other's result.
+  @agent_path[tid] = args->PATHFIELD;
+  @agent_pending[tid] = 1;
+}
+
+tracepoint:syscalls:sys_exit_SYSCALL
+/@agent_tids[tid] && pid != cpid && @agent_pending[tid] == 1/
+{
+  $ret = args->ret;
+  $errno = $ret < 0 ? -$ret : 0;
+  printf("openat pid=%d return_value=%d errno=%d comm=%-15s file=%s\n", pid, $ret, $errno, comm, str(@agent_path[tid]));
+  @agent_seen_open = count();
+  delete(@agent_pending[tid]);
+  delete(@agent_path[tid]);
+}
