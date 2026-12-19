@@ -86,8 +86,8 @@ python3 examples/axum-catalog/capture.py --verify-only "$OUT"
 ```
 
 Compare the paths, worker PID and results in the viewer with `receipt.json`.
-**Events** lists the whole capture: select **Failed** or **Successful** to
-filter the opens. The final command verifies the two SHA-256 digests and
+**Events** lists the whole capture, and **Failed** and **Successful** filter
+every syscall by its outcome. The final command verifies the two SHA-256 digests and
 the recorded outcomes offline. A cold trial passes when an independent
 operator observes both expected results from a clean start and verification
 succeeds. The HTTP responses come from the toy's known handlers. The trace
