@@ -77,7 +77,7 @@
         </div>
         <div class="context js">
           <span class="tag" id="origin"></span><p class="note"></p>
-          <a class="source" href="https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.6/crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl">View source fixture <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
+          <a class="source" href="https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.7/crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl">View source fixture <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
         </div>
         <div class="instrument js">
           <div class="transport">
@@ -162,14 +162,14 @@
       <div class="guide-grid">
         <article>
           <h3><svg aria-hidden="true"><use href="#terminal"/></svg>Replay offline</h3>
-          <p>The alpha.6 host CLI bundles the synthetic Axum missing-file example and viewer. Install Node.js, then run this command if the CLI is on your PATH. Replay works without Docker or a checkout.</p>
+          <p>The alpha.7 host CLI bundles the synthetic Axum missing-file example and viewer. Install Node.js, then run this command if the CLI is on your PATH. Replay works without Docker or a checkout.</p>
           <div class="snippet"><code id="command">ebpf-tracker replay --example</code><button class="js" data-copy="command" aria-label="Copy replay command" title="Copy replay command"><svg aria-hidden="true"><use href="#copy"/></svg></button></div>
           <p>Inside the extracted archive, include the local path.</p>
           <div class="snippet"><code id="archive">./ebpf-tracker replay --example</code><button class="js" data-copy="archive" aria-label="Copy archive replay command" title="Copy archive replay command"><svg aria-hidden="true"><use href="#copy"/></svg></button></div>
           <p>Open the local URL the CLI prints, then select <b>Inspect failed file opens</b>. Press Ctrl-C to stop the viewer.</p>
           <p>Host archives support Linux x86_64 and Intel macOS. For other architectures, build from the tagged source.</p>
-          <div class="links"><a href="https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.6">Download alpha.6 <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
-          <a href="https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.6/docs/cli.md#install">Install guide <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a></div>
+          <div class="links"><a href="https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.7">Download alpha.7 <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
+          <a href="https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.7/docs/cli.md#install">Install guide <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a></div>
         </article>
         <article>
           <h3><svg aria-hidden="true"><use href="#layers"/></svg>Capture on Linux</h3>
@@ -177,7 +177,7 @@
           <p>The agent needs privileged Docker and host PID access. Install the matching runtime in a Debian 12 Bookworm app image with an existing non-root app user.</p>
           <p>The agent uses eBPF to record system calls from the app and its child processes. The trace doesn’t link calls to individual HTTP requests.</p>
           <div class="links">
-            <a href="https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.6/docs/in-container.md">Read the capture guide <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
+            <a href="https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.7/docs/in-container.md">Read the capture guide <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
             <a href="https://ebpf.io/what-is-ebpf/">What is eBPF? <svg aria-hidden="true" class="external"><use href="#arrow"/></svg></a>
           </div>
         </article>

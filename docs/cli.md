@@ -102,8 +102,8 @@ With Node.js on the host and the alpha.7 CLI on your PATH, run:
 ebpf-tracker replay --example
 ```
 
-In **Failed File Opens**, inspect the worker name, missing path and kernel
-error. The binary embeds the sample and viewer. It opens the synthetic replay
+Select **Inspect failed file opens** to see the worker name, missing path and
+kernel error. The binary embeds the sample and viewer. It opens the synthetic replay
 offline from any directory without a checkout or Docker. The
 [first-run walkthrough](../README.md#try-a-missing-file-investigation) includes
 the sample and a Node.js command you can use before installing the CLI.

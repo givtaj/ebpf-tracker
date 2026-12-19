@@ -6,11 +6,15 @@ and adds a catalog example and a second capture check in CI.
   brush, event filters and a Linux result inspector. A searchable session map
   lists the processes, files and addresses of a capture. Calls made at the
   same time can be selected one by one, and replay keeps the recorded clock
-  through pause, step and seek.
+  through pause, step and seek. The matrix animation, counter tiles, process
+  bars, journey map, branding card and fast-forward controls are gone. Replay
+  now keeps the recorded time between records, the viewer's `/events` stream
+  uses new event names, and the HTML report needs JavaScript.
 - **A replay that checks the capture.** The viewer compares the capture's
   SHA-256 before reusing a replay viewer, so a file replaced at the same path
   opens a new one. Replay keeps the readable records and reports how many
-  lines it skipped.
+  lines it skipped. In a session `.log`, program output is passed over and
+  only a cut-off record counts.
 - **A catalog example.** A disposable Axum service records two bounded
   sessions on native amd64 Linux, one with a successful open and one with an
   open that returns `ENOENT`. Both recordings replay offline and are checked

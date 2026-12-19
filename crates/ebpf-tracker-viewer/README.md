@@ -37,8 +37,7 @@ viewer stays available for comparison.
 
 ## Read a capture
 
-The trace reader, available from this checkout, replaces the matrix
-dashboard: the matrix animation, counter tiles, process bars, session journey
+From alpha.7 the trace reader replaces the matrix dashboard: the matrix animation, counter tiles, process bars, session journey
 map, sponsor and branding card, formatted dataset panel, fast-forward button
 and jump-size knob are gone. The header counts
 syscalls. Session headers and aggregates set the time bounds but do not add
