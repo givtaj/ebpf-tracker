@@ -13,8 +13,9 @@ and adds a catalog example and a second capture check in CI.
 - **A replay that checks the capture.** The viewer compares the capture's
   SHA-256 before reusing a replay viewer, so a file replaced at the same path
   opens a new one. Replay keeps the readable records and reports how many
-  lines it skipped. In a session `.log`, program output is passed over and
-  only a cut-off record counts.
+  lines it skipped. In a session `.log`, program output and application JSON
+  are passed over, and only a line that starts with `{` but is not valid JSON
+  counts.
 - **A catalog example.** A disposable Axum service records two bounded
   sessions on native amd64 Linux, one with a successful open and one with an
   open that returns `ENOENT`. Both recordings replay offline and are checked

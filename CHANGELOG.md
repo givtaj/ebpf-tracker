@@ -34,7 +34,7 @@ This file tracks notable repo changes in progress on this branch.
 - The HTML report now embeds the same full timeline, filters, comparisons and trace data as the viewer. The source walkthrough covers report export and the limits of inferred writes.
 - The offline viewer and live dashboard now share a capture overview, health details, timeline, event filters and Linux result inspector. Saved traces support browser-local comparison.
 - Replay keeps the original event clock through pause, step and seek. Live history is bounded separately from cumulative snapshot counts.
-- The public explorer now compares two recorded network writes alongside the bundled Axum example. It also shows database pooling and coding agent cases with alpha.6 guides.
+- The public explorer now compares two recorded network writes alongside the bundled Axum example. It also shows database pooling and coding agent cases with alpha.7 guides.
 - Viewer analysis groups every program, failed open and address, tracks writes by PID and descriptor and distinguishes pending connections from failed attempts.
 - CI: the native amd64 `in-container-alpha` job captures the Axum/PostgreSQL fixture twice in a row with the same runtime package, replays both offline with Docker unreachable, and checks that replay leaves both captures unchanged. The job keeps both captures, their logs and the replay receipts as a CI artifact, also when it fails.
 
