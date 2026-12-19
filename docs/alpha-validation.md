@@ -6,8 +6,9 @@ The [tag workflow](https://github.com/givtaj/ebpf-tracker/actions/workflows/rele
 
 ## Published alpha.7 — 2026-12-19
 
-**Published; the fresh download checks are pending.** The annotated tag
-`v0.2.0-alpha.7` (`dda123217ac344e36216d1137ea9f8e289908bea`) points to
+**Passed.** The publicly downloaded Intel macOS host CLI replayed the bundled
+Axum example from an empty directory using a fresh viewer cache. The annotated
+tag `v0.2.0-alpha.7` (`dda123217ac344e36216d1137ea9f8e289908bea`) points to
 `9c127bbcc4d30aa4af001581d910f4c30a2a5381`, the squash merge of
 [PR #20](https://github.com/givtaj/ebpf-tracker/pull/20). GitHub published the
 prerelease at 17:46:11 UTC.
@@ -21,8 +22,29 @@ native runtime-package gates, asset assembly and publication, from 17:36:51 to
 [Pre-tag CI](https://github.com/givtaj/ebpf-tracker/actions/runs/50517396018) · [Catalog example](https://github.com/givtaj/ebpf-tracker/actions/runs/50517396058) · [Tag CI](https://github.com/givtaj/ebpf-tracker/actions/runs/50518287907) · [Release workflow](https://github.com/givtaj/ebpf-tracker/actions/runs/50518287943)
 
 The release text names the Linux x86_64 and Intel macOS host CLIs and the
-native Linux amd64 and arm64 runtime packages. These are the five published
-files and the digests GitHub records for them:
+native Linux amd64 and arm64 runtime packages.
+
+### Fresh public binary check
+
+From 20:30 to 20:32 UTC, the Intel macOS CLI from a fresh download ran
+`ebpf-tracker replay --example` under Rosetta on Apple Silicon macOS 27.2.1
+with Node.js 22.20.0. It started in an empty directory outside any checkout
+with a new `EBPF_TRACKER_CACHE_DIR`, and the viewer script and example it wrote
+there match the tag's files byte for byte. The browser opener was stubbed and
+the result was read from the viewer's `/snapshot` response: **one failed open,
+one successful open and zero unknown outcomes**, with no skipped lines. The
+worker `axum-worker` opened `/data/file-open-control.txt` successfully and
+received `-2` / `ENOENT` opening `/data/fixture-missing-input.txt`. A SIGINT to
+the Node viewer then closed it.
+
+### Public asset integrity
+
+All five files were downloaded from the release. Their sizes and SHA-256
+digests matched GitHub's published metadata, the four binary assets matched the
+original `SHA256SUMS`, and `scripts/verify-release-artifacts.sh` from the tag
+accepted both CLI archives. The Linux CLI and the two runtime packages were not
+run from this download; the release workflow's assembly job checked these same
+files before publishing.
 
 | Asset | Bytes | SHA-256 |
 | --- | --- | --- |
@@ -31,9 +53,6 @@ files and the digests GitHub records for them:
 | `ebpf-tracker-runtime_0.2.0-alpha.7_arm64.deb` | 321,764 | `562acfa45ed965b2d0eb417a5da45639590b23952e22a17476f26744558e7509` |
 | `ebpf-tracker-v0.2.0-alpha.7-x86_64-apple-darwin.tar.gz` | 2,758,994 | `37843ff05b4508bb618e127022871ab22e4043bfd77403ae7d66f65ecaecbe78` |
 | `ebpf-tracker-v0.2.0-alpha.7-x86_64-unknown-linux-gnu.tar.gz` | 2,906,600 | `4fb9607471ede828e0fc3bf79bb69818b68777c8f551a5754e2bb0604ff251e9` |
-
-Not yet checked: a fresh download of the five files against `SHA256SUMS`, and
-`ebpf-tracker replay --example` from the downloaded host CLI.
 
 ## Alpha.6 release verification
 

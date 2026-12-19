@@ -40,7 +40,7 @@ This file tracks notable repo changes in progress on this branch.
 
 ### Verification
 
-- Record the published prerelease: the tag, every CI and release run, and the size and SHA-256 that GitHub publishes for each of the five files. [Verification record](docs/alpha-validation.md#published-alpha7--2026-12-19)
+- A fresh download of the five published files matched `SHA256SUMS` and GitHub's digests, and the downloaded Intel macOS CLI replayed the bundled example from an empty directory with a fresh cache. [Verification record](docs/alpha-validation.md#published-alpha7--2026-12-19)
 
 ## v0.2.0-alpha.6 - 2026-12-14
 
