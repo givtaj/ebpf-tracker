@@ -18,4 +18,5 @@ if (!capture.records.length) {
 }
 const html = renderHtml({ ...capture, mode:"report", name:path.basename(input), initialFocus });
 fs.writeFileSync(output, html);
-console.error(`Wrote ${output} with ${capture.records.length} records (${capture.skipped} skipped).`);
+const first = capture.firstSkippedLine ? `, first at line ${capture.firstSkippedLine}` : "";
+console.error(`Wrote ${output} with ${capture.records.length} records (${capture.skipped} skipped${first}).`);

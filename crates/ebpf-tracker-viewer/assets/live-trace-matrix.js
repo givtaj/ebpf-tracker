@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+const { createHash } = require("crypto");
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
@@ -49,17 +50,16 @@ async function main() {
   state.mode = options.replayFile ? "replay" : "live";
   state.status = "starting";
 
-  const reused = await findReusableViewer(options, state.command, state.mode);
+  let capture = options.replayFile ? readReplayCapture(options.replayFile) : null;
+  const reused = await findReusableViewer(options, state.command, state.mode, capture?.sha256);
   if (reused) {
-    console.error(`live trace viewer on ${reused}`);
+    warnAboutSkippedLines(reused.snapshot);
+    console.error(`live trace viewer on ${reused.url}`);
     console.error(`reusing existing viewer: ${state.command.join(" ")}`);
     return;
   }
 
   const server = http.createServer((req, res) => routeRequest(req, res, state));
-  const startSource = () => {
-    beginSource(state, options);
-  };
 
   const announceListening = () => {
     const address = server.address();
@@ -67,7 +67,8 @@ async function main() {
     const url = `http://${options.host}:${port}`;
     state.url = url;
     state.status = "running";
-    startSource();
+    beginSource(state, options, capture);
+    capture = null;
     console.error(`live trace viewer on ${url}`);
     console.error(`${state.mode === "replay" ? "replaying" : "tracing"}: ${state.command.join(" ")}`);
   };
@@ -84,9 +85,11 @@ async function main() {
       throw error;
     });
 
-    server.listen(port, options.host, announceListening);
+    server.listen(port, options.host);
   };
 
+  // Register once: a listen callback per port retry would start the source again.
+  server.once("listening", announceListening);
   listenOnPort(options.port, MAX_PORT_RETRIES);
 
   const shutdown = (signal) => {
@@ -285,6 +288,7 @@ function createState() {
     startedAt: null,
     records: [],
     skipped: 0,
+    firstSkippedLine: null,
     omitted: 0,
     diagnostics: "",
     captureName: "",
@@ -295,6 +299,7 @@ function createState() {
     url: null,
     command: [],
     mode: "live",
+    replaySha256: null,
     status: "starting",
     progress: { emitted: 0, total: 0 },
     branding: null,
@@ -323,13 +328,14 @@ function defaultReplayState() {
   };
 }
 
-function beginSource(state, options) {
+function beginSource(state, options, capture = options.replayFile ? readReplayCapture(options.replayFile) : null) {
   const generation = state.sourceGeneration + 1;
   state.sourceGeneration = generation;
   state.source = null;
   state.activeLibraryId = options.libraryId || null;
   state.command = formatSourceLabel(options);
   state.mode = options.replayFile ? "replay" : "live";
+  state.replaySha256 = capture?.sha256 ?? null;
   state.status = "running";
   state.tracerEnded = false;
   state.exitCode = null;
@@ -339,13 +345,14 @@ function beginSource(state, options) {
   state.replay = defaultReplayState();
   state.records = [];
   state.skipped = state.omitted = 0;
+  state.firstSkippedLine = null;
   state.diagnostics = "";
   state.captureName = "Live capture";
   state.focusComm = null;
   clearTraceState(state);
 
   const source = options.replayFile
-    ? startReplay(options, state, generation, (code, signal) => finishSource(state, generation, code, signal))
+    ? startReplay(options, capture, state, generation, (code, signal) => finishSource(state, generation, code, signal))
     : startTracer(options, state, generation, (code, signal) => finishSource(state, generation, code, signal));
   state.source = source;
 }
@@ -539,15 +546,17 @@ function humanizeDemoName(name) {
     .join(" ");
 }
 
-async function findReusableViewer(options, desiredCommand, desiredMode) {
+async function findReusableViewer(options, desiredCommand, desiredMode, replaySha256) {
   for (let offset = 0; offset <= MAX_PORT_RETRIES; offset += 1) {
     const port = options.port + offset;
     const snapshot = await fetchSnapshot(options.host, port);
     if (!snapshot) {
       continue;
     }
-    if (snapshot.mode === desiredMode && sameCommand(snapshot.command, desiredCommand)) {
-      return `http://${options.host}:${port}`;
+    // A replay viewer is reused only for the same bytes, not merely the same path.
+    if (snapshot.mode === desiredMode && sameCommand(snapshot.command, desiredCommand) &&
+        (desiredMode !== "replay" || snapshot.replaySha256 === replaySha256)) {
+      return { url: `http://${options.host}:${port}`, snapshot };
     }
   }
 
@@ -693,10 +702,12 @@ function startTracer(options, state, generation, onEnd) {
   };
 }
 
-function startReplay(options, state, generation, onEnd) {
-  const { records, skipped } = parseCapture(fs.readFileSync(options.replayFile, "utf8"), options.focusComm);
+function startReplay(options, capture, state, generation, onEnd) {
+  const { records, skipped, firstSkippedLine } = parseCapture(capture.bytes.toString("utf8"), options.focusComm);
   state.records = records;
   state.skipped = skipped;
+  state.firstSkippedLine = firstSkippedLine;
+  warnAboutSkippedLines(state);
   state.captureName = path.basename(options.replayFile);
   state.focusComm = options.focusComm;
   state.progress.total = records.length;
@@ -833,7 +844,7 @@ function transport(state) {
   return {
     mode: state.mode, status: state.status, progress: state.progress, replay: state.replay,
     tracerEnded: state.tracerEnded, exitCode: state.exitCode, exitSignal: state.exitSignal,
-    skipped: state.skipped, intelligence: state.intelligence
+    skipped: state.skipped, firstSkippedLine: state.firstSkippedLine, intelligence: state.intelligence
   };
 }
 
@@ -857,6 +868,19 @@ function finishSource(state, generation, code, signal) {
   state.tracerEnded = true;
   state.status = signal ? "stopped" : "exited";
   broadcast(state, "position", transport(state));
+}
+
+function readReplayCapture(replayFile) {
+  // Hash and play the same bytes even if the path is replaced during viewer discovery.
+  const bytes = fs.readFileSync(replayFile);
+  return { bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+}
+
+function warnAboutSkippedLines({ skipped, firstSkippedLine }) {
+  if (skipped) {
+    const lines = skipped === 1 ? "line that is not a trace record" : "lines that are not trace records";
+    console.error(`Skipped ${skipped} ${lines} (first at line ${firstSkippedLine})`);
+  }
 }
 
 function formatSourceLabel(options) {
@@ -999,6 +1023,7 @@ function buildSnapshot(state) {
     counters: state.counters,
     startedAt: state.startedAt,
     skipped: state.skipped,
+    firstSkippedLine: state.firstSkippedLine,
     openOutcomes: { ...state.openOutcomes },
     recentOpenFailures: state.recentOpenFailures.slice(),
     recentEvents: state.recentEvents.slice(0, 24),
@@ -1018,6 +1043,7 @@ function buildSnapshot(state) {
     url: state.url,
     command: state.command,
     mode: state.mode,
+    replaySha256: state.replaySha256,
     status: state.status,
     progress: state.progress,
     branding: state.branding,
@@ -1296,23 +1322,24 @@ function isNoiseBasename(file) {
 function parseCapture(text, focusComm) {
   const records = [];
   let skipped = 0;
-  for (const line of text.split(/\r?\n/)) {
+  let firstSkippedLine = null;
+  for (const [index, line] of text.split(/\r?\n/).entries()) {
     if (!line.trim()) continue;
-    let record;
+    let record = null;
     try {
       record = JSON.parse(line);
     } catch {
-      skipped++;
-      continue;
+      // Counted below. Later records in the file are still read.
     }
     if (!isTraceRecord(record)) {
       skipped++;
+      firstSkippedLine ??= index + 1; // Counts from 1, including blank lines.
       continue;
     }
     if (focusComm && record.type === "syscall" && record.comm !== focusComm) continue;
     records.push(record);
   }
-  return { records, skipped };
+  return { records, skipped, firstSkippedLine };
 }
 
 function isTraceRecord(record) {
@@ -2918,7 +2945,10 @@ function traceReader(report) {
         warnings.push(metrics.get(key) + " " + (short[key] || label.toLowerCase()));
       }
     }
-    if (source.skipped) warnings.push(plural(source.skipped, "skipped line"));
+    if (source.skipped) {
+      warnings.push(plural(source.skipped, "skipped line") +
+        (source.firstSkippedLine ? " (first at line " + source.firstSkippedLine + ")" : ""));
+    }
     const missing = healthLabels.some(([key]) => !metrics.has(key));
     const badge = $("health");
     badge.hidden = false;
@@ -2933,6 +2963,7 @@ function traceReader(report) {
     const items = healthLabels.map(([key, label]) => line(label, trace.metrics.get(key) ?? "Unreported"));
     modal("Capture health", `<p>Collector totals for the original trace. Missing metrics cannot establish a complete capture.</p>
       ${items.join("")}${line("Lines skipped by this viewer", source.skipped)}
+      ${source.firstSkippedLine ? line("First skipped line", source.firstSkippedLine) : ""}
       <p>Paths at the length limit may be incomplete. A name of exactly that length is also counted.</p>
       <h3>Original aggregates</h3><pre>${esc(JSON.stringify(Object.fromEntries(trace.metrics), null, 2))}</pre>`);
   }

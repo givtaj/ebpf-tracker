@@ -30,6 +30,10 @@ cargo viewer --speed 2 --interval-ms 50 --focus-comm node \
 The bundled fixtures use the shared JSON contract, including `open_at` for the
 JSON event kind (`openat` remains the raw/aggregate spelling).
 
+Repeating a replay command reuses a running viewer when the capture bytes
+match. Replacing a file at the same path opens a new viewer. The original
+viewer stays available for comparison.
+
 ## Read a capture
 
 The redesigned reader is available from this checkout. The header counts
@@ -55,7 +59,10 @@ for CLI tools. Its recent lists are separate from the full event browser.
   cannot establish a retry, an HTTP request or delivery.
 - **Capture health** opens the recorded aggregates, including missed events,
   path length limits, untracked tasks and unparsed lines. The viewer reports
-  skipped input lines separately. Missing health metrics remain unknown.
+  skipped input lines separately, with the first one's line number in the
+  original file, counting from 1 and including blank lines. Replay prints the
+  same count in the terminal and keeps the readable records on either side.
+  Missing health metrics remain unknown.
 - **Timeline** starts with a closer view of the activity when the end of the
   session is quiet. The strip below the lanes shows the full session, with
   the visible range outlined. Switch between **Full session** and **Fit

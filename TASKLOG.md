@@ -14,6 +14,7 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ### Trace reading redesign
 
+- 2026-12-19 | Port the replay checks from #9: reuse a viewer only for the same capture bytes and report the first skipped line | Claude | Completed | `crates/ebpf-tracker-viewer/assets/live-trace-matrix.js`, `scripts/render-trace-report.js`, `crates/ebpf-tracker-viewer/tests/replay-reuse.test.cjs`, `scripts/release-check.sh`, `crates/ebpf-tracker-viewer/README.md`
 - 2026-12-14 | Apply design lessons from ebpf.io and clarify the technology reference | Codex | Completed locally | Site, map and `output/playwright/wordmark.png`
 - 2026-12-14 | Build an interactive full-session map, event drill-down and local previews | Codex | Completed locally | Viewer and offline report, `output/playwright/maps/`
 - 2026-12-14 | Check map grouping and edge counts against real captures and bundled fixtures and add regression tests | Data reviewer | Completed | `crates/ebpf-tracker-viewer/tests/session-map.test.cjs`
