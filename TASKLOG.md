@@ -12,6 +12,10 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ## Active
 
+### Alpha.7 release
+
+- 2026-12-19 | Task: Prepare alpha.7 | Owner: Claude | Status: release preparation; waits for #7, #18 and #19 | Output: `Cargo.toml`, `Cargo.lock`, `crates/ebpf-tracker-agent/Cargo.toml`, `README.md`, `RELEASE.md`, `docs/cli.md`, `docs/alpha-scope.md`, `docs/in-container.md`, `docs/alpha-validation.md`, `examples/axum-container/README.md`, `crates/ebpf-tracker-events/README.md`, `.github/release-notes.md`, `TASKLOG.md`
+
 ### Alpha.6 release
 
 - 2026-12-14 | Task: Publish the capture-trust, application-identity, collector-version and no-BTF changes as alpha.6 | Owner: Claude Code | Status: release preparation. CI on `main` passed at `957f314` before the version bump. | Output: tagged release, public archives and alpha validation record

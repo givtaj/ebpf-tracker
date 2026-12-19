@@ -4,7 +4,7 @@ To see how a missing file appears in replay before running Docker, open the
 [two-event synthetic example](../../README.md#try-a-missing-file-investigation).
 The walkthrough below collects a new trace from the running API.
 
-The alpha.6 example deliberately returns HTTP 500 from
+The alpha.7 example deliberately returns HTTP 500 from
 `GET /missing-file` after trying to read `/data/fixture-missing-input.txt`.
 Its saved trace shows the API process, the file path, and the completed
 `open_at` result: `return_value: -2`, `errno: 2` (`ENOENT`). A successful read
@@ -28,16 +28,16 @@ then run the test (use `linux/arm64` and `_arm64.deb` on an ARM64 Docker host):
 ```bash
 bash scripts/build-runtime-deb.sh --platform linux/amd64 --output-dir dist/runtime
 bash scripts/in-container-smoke.sh \
-  --package dist/runtime/ebpf-tracker-runtime_0.2.0~alpha.6_amd64.deb \
-  --output-dir target/axum-missing-file-alpha6
+  --package dist/runtime/ebpf-tracker-runtime_0.2.0~alpha.7_amd64.deb \
+  --output-dir target/axum-missing-file-alpha7
 
 # Replay the completed capture after the test has stopped its containers.
 # Node.js is needed on the replay host; Docker is not needed for replay.
-cargo run --locked -- replay target/axum-missing-file-alpha6/events.jsonl
+cargo run --locked -- replay target/axum-missing-file-alpha7/events.jsonl
 ```
 
-This builds alpha.6 from the checkout. To exercise the released bytes instead,
-follow the [alpha.6 download and checksum recipe](../../docs/in-container.md#obtain-the-package)
+This builds alpha.7 from the checkout. To exercise the released bytes instead,
+follow the [alpha.7 download and checksum recipe](../../docs/in-container.md#obtain-the-package)
 and pass `--package vendor/ebpf-tracker-runtime.deb` to the smoke command.
 For native ARM64 source builds, change both the build platform and package
 suffix as described above. In replay, inspect **Failed File Opens** for

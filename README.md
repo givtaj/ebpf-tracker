@@ -5,14 +5,14 @@
 Find out which file a containerized Rust API tried to open and what Linux returned.
 The Axum-on-Docker alpha records selected system calls from one API process tree
 during a development or CI session. Save the trace as JSON Lines and inspect it
-locally after the container stops. [Download alpha.6](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.6)
+locally after the container stops. [Download alpha.7](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.7)
 
 ## Try a missing-file investigation
 
-With the alpha.6 host CLI on your PATH and Node.js installed, run this from
+With the alpha.7 host CLI on your PATH and Node.js installed, run this from
 any directory. The binary includes the viewer and a synthetic trace, so you
 can explore the example offline without a checkout, Docker or tracing privileges.
-[Install the host CLI](https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.6/docs/cli.md#install)
+[Install the host CLI](https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.7/docs/cli.md#install)
 
 ```sh
 ebpf-tracker replay --example

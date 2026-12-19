@@ -1,5 +1,9 @@
 # In-container alpha validation
 
+## Alpha.7 release verification
+
+The [tag workflow](https://github.com/givtaj/ebpf-tracker/actions/workflows/release.yml?query=branch%3Av0.2.0-alpha.7) runs the strict release gate, builds and tests the two native runtime packages, including the eight capture cases and the Axum/PostgreSQL acceptance on Bookworm's bpftrace 0.17, and runs `ebpf-tracker replay --example` from the assembled Linux archive with a fresh cache. The [release verification record on main](https://github.com/givtaj/ebpf-tracker/blob/main/docs/alpha-validation.md) tracks the subsequent public downloads.
+
 ## Alpha.6 release verification
 
 The [tag workflow](https://github.com/givtaj/ebpf-tracker/actions/workflows/release.yml?query=branch%3Av0.2.0-alpha.6) runs the strict release gate, builds and tests the two native runtime packages, including the eight capture cases and the Axum/PostgreSQL acceptance on Bookworm's bpftrace 0.17, and runs `ebpf-tracker replay --example` from the assembled Linux archive with a fresh cache. Every change it ships passed the same native gates on `main` before the tag. The [release verification record on main](https://github.com/givtaj/ebpf-tracker/blob/main/docs/alpha-validation.md) tracks the subsequent public downloads.
