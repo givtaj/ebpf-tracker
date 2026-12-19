@@ -1,9 +1,5 @@
 # In-container alpha validation
 
-## Alpha.7 release verification
-
-The [tag workflow](https://github.com/givtaj/ebpf-tracker/actions/workflows/release.yml?query=branch%3Av0.2.0-alpha.7) runs the strict release gate, builds and tests the two native runtime packages, including the eight capture cases and the Axum/PostgreSQL acceptance on Bookworm's bpftrace 0.17, and runs `ebpf-tracker replay --example` from the assembled Linux archive with a fresh cache. The [release verification record on main](https://github.com/givtaj/ebpf-tracker/blob/main/docs/alpha-validation.md) tracks the subsequent public downloads.
-
 ## Published alpha.7 — 2026-12-19
 
 **Passed.** The publicly downloaded Intel macOS host CLI replayed the bundled
@@ -15,27 +11,31 @@ prerelease at 17:46:11 UTC.
 [Release and downloads](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.7)
 
 The pre-tag CI and catalog example on `9c127bb`, the tag CI and all seven
-release jobs passed on the first attempt; jobs that do not run for their event
-were skipped. The release jobs were strict validation, both CLI builds, both
-native runtime-package gates, asset assembly and publication, from 17:36:51 to
-17:46:16 UTC.
+release jobs passed on the first attempt; jobs that run only on other refs were
+skipped. The release workflow ran from 17:36:51 to 17:46:16 UTC: strict
+validation, both CLI builds, both native runtime-package gates, asset assembly
+and publication. The runtime-package gates ran the eight capture cases and the
+Axum/PostgreSQL acceptance on Bookworm's bpftrace 0.17, and the assembly job
+ran `ebpf-tracker replay --example` from the unpacked Linux archive with a
+fresh cache.
 [Pre-tag CI](https://github.com/givtaj/ebpf-tracker/actions/runs/50517396018) · [Catalog example](https://github.com/givtaj/ebpf-tracker/actions/runs/50517396058) · [Tag CI](https://github.com/givtaj/ebpf-tracker/actions/runs/50518287907) · [Release workflow](https://github.com/givtaj/ebpf-tracker/actions/runs/50518287943)
 
-The release text names the Linux x86_64 and Intel macOS host CLIs and the
-native Linux amd64 and arm64 runtime packages.
+The release text lists the four downloads with their exact architectures: the
+Linux x86_64 and Intel macOS host CLIs and the native Linux amd64 and arm64
+runtime packages.
 
 ### Fresh public binary check
 
-From 20:30 to 20:32 UTC, the Intel macOS CLI from a fresh download ran
-`ebpf-tracker replay --example` under Rosetta on Apple Silicon macOS 27.2.1
-with Node.js 22.20.0. It started in an empty directory outside any checkout
-with a new `EBPF_TRACKER_CACHE_DIR`, and the viewer script and example it wrote
-there match the tag's files byte for byte. The browser opener was stubbed and
-the result was read from the viewer's `/snapshot` response: **one failed open,
-one successful open and zero unknown outcomes**, with no skipped lines. The
-worker `axum-worker` opened `/data/file-open-control.txt` successfully and
-received `-2` / `ENOENT` opening `/data/fixture-missing-input.txt`. A SIGINT to
-the Node viewer then closed it.
+The check ran from 20:30 to 20:32 UTC. The Intel macOS CLI from a fresh
+download ran `ebpf-tracker replay --example` under Rosetta on Apple Silicon
+macOS 27.2.1 with Node.js 22.20.0. It started in an empty directory outside any
+checkout with a new `EBPF_TRACKER_CACHE_DIR`, and the viewer script and example
+it wrote to that cache match the tag's files byte for byte. The browser opener
+was stubbed and the result was read from the viewer's `/snapshot` response:
+**one failed open, one successful open and zero unknown outcomes**, with no
+skipped lines. The worker `axum-worker` opened `/data/file-open-control.txt`
+successfully and received `-2` / `ENOENT` opening
+`/data/fixture-missing-input.txt`. A SIGINT to the Node viewer then closed it.
 
 ### Public asset integrity
 

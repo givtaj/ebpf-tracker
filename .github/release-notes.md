@@ -15,7 +15,7 @@ and adds a catalog example and a second capture check in CI.
   opens a new one. Replay keeps the readable records and reports how many
   lines it skipped. In a session `.log`, program output and application JSON
   are passed over, and only a line that starts with `{` but is not valid JSON
-  counts.
+  counts as skipped.
 - **A catalog example.** A disposable Axum service records two bounded
   sessions on native amd64 Linux, one with a successful open and one with an
   open that returns `ENOENT`. Both recordings replay offline and are checked
