@@ -5,8 +5,10 @@ This directory contains runnable demo projects for `ebpf-tracker`.
 To explore a failed open before recording a trace, try the
 [offline missing-file example](../README.md#try-a-missing-file-investigation).
 To collect the evidence yourself, follow the
-[Axum Docker walkthrough](./axum-container/README.md). The Cargo demos below
-use a separate command-tracing runtime.
+[Axum Docker walkthrough](./axum-container/README.md). To compare two sessions
+using the released amd64 package and a small API without a database, try the
+[catalog example](./axum-catalog/README.md). The Cargo demos below use a
+separate command-tracing runtime.
 
 These examples are for people working from a local clone of
 `ebpf-tracker`. They are not installed by `cargo install`.
@@ -55,7 +57,7 @@ directory:
 - `command` is the traced command to run inside that example
 - `clean` is optional and runs before launch
 - `product_*` and `sponsor_*` fields are optional demo-branding metadata that
-  the viewer and replay logs preserve
+  replay logs keep; the trace reader does not show it
 
 From a repo-built binary, the same manifests can also be launched outside the
 repository root:
@@ -70,8 +72,8 @@ also preserve a replayable session log in that example's `logs/` directory.
 From the repo root, use
 `cargo viewer --replay examples/session-io-demo/logs/ebpf-tracker-YYYYMMDD-HHMMSS.log`
 to walk backward or forward through a stored run.
-That stored log now includes the manifest's product/sponsor metadata as a
-typed `session` record, so replay keeps the same demo branding as the live run.
+That stored log includes the manifest's product/sponsor metadata as a typed
+`session` record. The trace reader does not show it.
 
 For a tool-friendly event stream instead of human-oriented terminal output:
 

@@ -292,8 +292,13 @@ visibility. See [`ebpf-tracker.toml.example`](../ebpf-tracker.toml.example).
 ## Dashboard, Demo, And Replay
 
 To open a saved trace, run `ebpf-tracker replay trace.jsonl`. Use the printed
-loopback URL if the browser does not open automatically. The replay deck lets
-you pause, step and restart. Press Ctrl-C in the terminal to stop the viewer.
+loopback URL if the browser does not open automatically. You can pause, step
+and restart. Press Ctrl-C in the terminal to stop the viewer.
+
+In the source checkout, drag across the timeline to filter a time range,
+or use **Select range** with the keyboard. Select **Compare** to
+compare addresses and byte counts with another file. For a self-contained
+copy, [export an HTML report](../crates/ebpf-tracker-viewer/README.md#standalone-html-report).
 
 To trace a trusted project and open the loopback-bound dashboard:
 

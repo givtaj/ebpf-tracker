@@ -29,18 +29,34 @@ terminal to close the viewer. [Inspect the two open records](./crates/ebpf-track
 
 ![Failed File Opens shows one successful open and one failure. The axum-worker failure row gives the missing path, ENOENT and return value -2.](./docs/images/failed-file-opens.png)
 
-To preview the same example directly from a source checkout with Node.js:
+### Try the redesigned viewer from source
+
+The checkout adds a whole-session timeline, interactive session map, capture
+health and an event inspector. This trace reader replaces the matrix
+dashboard, whose animation, counter tiles, process bars, journey map, branding
+card and fast-forward controls are gone. The published alpha.6 binary shown
+above has the earlier interface.
+Use Node.js to try the same example from this checkout.
 
 ```sh
 node crates/ebpf-tracker-viewer/assets/live-trace-matrix.js \
   --replay crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl
 ```
 
+Choose **Inspect failed file opens** and **Compare with control** to see
+both kernel results. Choose **Session map** and select a file or connection
+to inspect its calls. To compare two saved captures, replay the first file
+and select **Compare** to open the second in your browser.
+[Explore the controls and export a standalone HTML report](./crates/ebpf-tracker-viewer/README.md#read-a-capture).
+
+![The source viewer shows the two Axum opens, their capture times and the missing path.](./docs/images/trace-reader.png)
+
 ## Choose a workflow
 
 | What do you want to do? | What you need | Start here |
 | --- | --- | --- |
 | Inspect a saved capture | Host CLI and Node.js. Alpha.6 has CLI archives for Linux x86_64 and Intel macOS. On Apple Silicon you can use the Node.js command above or build the CLI from source. | [Replay controls](./docs/cli.md#dashboard-demo-and-replay) |
+| Compare two saved sessions from a disposable API | An isolated native Linux x86_64 host with privileged Docker and host PID access for collection. Python 3 and Node.js for offline inspection. | [Record and replay the catalog example](./examples/axum-catalog/README.md) |
 | Reproduce the failed open with a real collector | An isolated, trusted Docker host with Linux kernel tracing, privileged containers and host PID access. The fixture runs its own Axum API and PostgreSQL. | [Run the Axum example](./examples/axum-container/README.md) |
 | Trace your own Axum API | Debian 12 Bookworm app image, existing non-root app user and the same isolated Docker setup. Choose the runtime package for native Linux amd64 or arm64. | [Install the agent and collect a trace](./docs/in-container.md) |
 | Trace a trusted Rust or Node command | The host CLI wraps the command in its own privileged Docker runtime and mounts the project read-write. | [Command tracing and configuration](./docs/cli.md#run-mode) |

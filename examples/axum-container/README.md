@@ -40,8 +40,8 @@ This builds alpha.7 from the checkout. To exercise the released bytes instead,
 follow the [alpha.7 download and checksum recipe](../../docs/in-container.md#obtain-the-package)
 and pass `--package vendor/ebpf-tracker-runtime.deb` to the smoke command.
 For native ARM64 source builds, change both the build platform and package
-suffix as described above. In replay, inspect **Failed File Opens** for
-`/data/fixture-missing-input.txt`; the error is observed by the collector,
+suffix as described above. In replay, select **Inspect failed file opens**
+for `/data/fixture-missing-input.txt`; the error is observed by the collector,
 independently of the HTTP response. Older captures without outcome fields
 have an unknown result and must not be read as successful opens.
 

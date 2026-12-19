@@ -49,8 +49,8 @@ That dashboard run still uses the same `ebpf-demo.toml` manifest and keeps a
 replayable trace log under the example's `logs/` directory, so from the repo
 root you can reopen the session later with
 `cargo viewer --replay examples/session-io-demo/logs/ebpf-tracker-YYYYMMDD-HHMMSS.log`.
-The stored `session` record carries the same product/sponsor metadata into
-replay.
+The stored `session` record keeps the manifest's product/sponsor metadata.
+The trace reader does not show it.
 
 Stream the same demo as JSON Lines:
 

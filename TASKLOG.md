@@ -16,6 +16,28 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 - 2026-12-19 | Task: Prepare alpha.7 | Owner: Claude | Status: release preparation; waits for #7, #18 and #19 | Output: `Cargo.toml`, `Cargo.lock`, `crates/ebpf-tracker-agent/Cargo.toml`, `README.md`, `RELEASE.md`, `docs/cli.md`, `docs/alpha-scope.md`, `docs/in-container.md`, `docs/alpha-validation.md`, `examples/axum-container/README.md`, `crates/ebpf-tracker-events/README.md`, `.github/release-notes.md`, `TASKLOG.md`
 
+### Trace reading redesign
+
+- 2026-12-19 | Fix the second #18 review's doc notes: name the reader's panels in the examples, drop removed controls and branding from the docs, say that `.log` replays count program output as skipped lines, say that the reader replaces the dashboard, and keep the site and task-log sources true after a squash merge | Claude | Completed | `README.md`, `CHANGELOG.md`, `TASKLOG.md`, `crates/ebpf-tracker-viewer/README.md`, `docs/customer-ux-e2e.md`, `examples/`, `site/README.md`
+- 2026-12-19 | Address the #18 review: run every viewer test in CI, list what the reader removes, keep the first record after a byte-order mark, survive a vanished library trace, tie viewer reuse to the viewer script, document file size limits and site figure sources | Claude | Completed | `.github/workflows/ci.yml`, `crates/ebpf-tracker-viewer/assets/live-trace-matrix.js`, `crates/ebpf-tracker-viewer/tests/`, `crates/ebpf-tracker-viewer/README.md`, `CHANGELOG.md`, `site/README.md`
+- 2026-12-19 | Port the replay checks from #9: reuse a viewer only for the same capture bytes and report the first skipped line | Claude | Completed | `crates/ebpf-tracker-viewer/assets/live-trace-matrix.js`, `scripts/render-trace-report.js`, `crates/ebpf-tracker-viewer/tests/replay-reuse.test.cjs`, `scripts/release-check.sh`, `crates/ebpf-tracker-viewer/README.md`
+- 2026-12-14 | Apply design lessons from ebpf.io and clarify the technology reference | Codex | Completed locally | Site and map; the wordmark preview was local only and is not in the repository
+- 2026-12-14 | Build an interactive full-session map, event drill-down and local previews | Codex | Completed locally | Viewer and offline report; the map previews were local only and are not in the repository
+- 2026-12-14 | Check map grouping and edge counts against real captures and bundled fixtures and add regression tests | Data reviewer | Completed | `crates/ebpf-tracker-viewer/tests/session-map.test.cjs`
+
+- 2026-12-14 | Rebuild the viewer, report and website around the investigation, verify browser behavior and refresh handoff | Codex | Completed locally | A local preview gallery, not in the repository
+- 2026-12-14 | Develop the website’s new interactive vector trace illustration | Illustration agent | Completed | `site/trace.js`
+- 2026-12-14 | Check interaction and data edge cases and add regression tests | QA agent | Completed | Viewer tests and review feedback
+
+- 2026-12-14 | Redesign the offline viewer and report, verify replay, live mode and all captures | Codex | Completed locally | A local preview gallery, not in the repository
+- 2026-12-14 | Extend the public explorer with the retry trace and align the site | Site agent | Completed | `site/`
+- 2026-12-14 | Capture original desktop and phone baselines | Screenshot agent | Completed | Local screenshots, not in the repository
+- 2026-12-14 | Cross-check trace attribution and outcome semantics | Data reviewer | Completed | Viewer tests; the review note is not in the repository
+
+### First Trace M3
+
+- 2026-12-19 | Task: Capture the Axum/PostgreSQL fixture twice on the native amd64 runner and replay both captures offline (draft pull request #7) | Owner: Claude | Status: completed. Brought up to date with `main`; CI passed on `f6baf78`. Review notes fixed in the follow-up commit: full evidence upload on failure for both architectures, two checks that could not fail removed, release replay callers checked. | Output: `.github/workflows/ci.yml`, `scripts/replay-smoke.sh`, `scripts/in-container-smoke.sh`, `CHANGELOG.md`, `TASKLOG.md`
+
 ### Alpha.6 release
 
 - 2026-12-14 | Task: Publish the capture-trust, application-identity, collector-version and no-BTF changes as alpha.6 | Owner: Claude Code | Status: release preparation. CI on `main` passed at `957f314` before the version bump. | Output: tagged release, public archives and alpha validation record
@@ -115,6 +137,10 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 - 2026-03-25 | Task: Evaluate and scope `aws-ecs` attach support for EC2 launch type after the EKS path is stable | Owner: Codex | Status: deferred during focused alpha | Output: `docs/alpha-scope.md`
 
 ## Completed
+
+### Catalog example
+
+- 2026-12-19 | Task: Bring the disposable Axum catalog example from #9 onto `main` | Owner: Claude | Status: completed | Output: `examples/axum-catalog`, `examples/README.md`, the workflow table in `README.md`. Review notes on #19 fixed: `.github/workflows/catalog-example.yml` runs the example on GitHub's native amd64 runner, the README names the images it leaves behind and the runtime pin, and the Dockerfile frontend is pinned by digest
 
 ### Open-Source Alpha Hardening
 
