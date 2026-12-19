@@ -14,7 +14,7 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ### First Trace M3
 
-- 2026-12-19 | Task: Capture the Axum/PostgreSQL fixture twice on the native amd64 runner and replay both captures offline (draft pull request #7) | Owner: Claude | Status: completed. Brought up to date with `main` so CI runs on current code; CI result not yet seen. | Output: `.github/workflows/ci.yml`, `scripts/replay-smoke.sh`, `scripts/in-container-smoke.sh`, `CHANGELOG.md`, `TASKLOG.md`
+- 2026-12-19 | Task: Capture the Axum/PostgreSQL fixture twice on the native amd64 runner and replay both captures offline (draft pull request #7) | Owner: Claude | Status: completed. Brought up to date with `main`; CI passed on `f6baf78`. Review notes fixed in the follow-up commit: full evidence upload on failure for both architectures, two checks that could not fail removed, release replay callers checked. | Output: `.github/workflows/ci.yml`, `scripts/replay-smoke.sh`, `scripts/in-container-smoke.sh`, `CHANGELOG.md`, `TASKLOG.md`
 
 ### Alpha.6 release
 

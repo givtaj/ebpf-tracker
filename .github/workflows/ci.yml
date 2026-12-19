@@ -84,7 +84,7 @@ jobs:
           (cd dist/runtime && sha256sum --strict -c SHA256SUMS.runtime)
           bash scripts/in-container-smoke.sh --package "${packages[0]}" --output-dir target/in-container-evidence
 
-      - name: Preserve the first capture across a second Axum run
+      - name: Capture the Axum fixture a second time
         if: matrix.arch == 'amd64'
         shell: bash
         run: |
@@ -93,12 +93,9 @@ jobs:
           mkdir "$receipt"
           first=target/in-container-evidence/events.jsonl
           second=target/in-container-evidence-second/events.jsonl
-          sha256sum "$first" > "$receipt/first-before.sha256"
           packages=(dist/runtime/ebpf-tracker-runtime_*_amd64.deb)
           bash scripts/in-container-smoke.sh --package "${packages[0]}" --output-dir "$(dirname "$second")"
-          sha256sum --strict -c "$receipt/first-before.sha256"
           sha256sum "$first" "$second" > "$receipt/after.sha256"
-          if cmp -s "$first" "$second"; then echo 'Expected independent recordings' >&2; exit 1; fi
           for capture in "$first" "$second"; do
             project=$(cat "$(dirname "$capture")/compose-project.txt")
             label="label=com.docker.compose.project=$project"
@@ -137,7 +134,10 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: in-container-alpha-evidence-${{ matrix.arch }}
-          path: ${{ matrix.arch == 'amd64' && 'target/m3-evidence/' || 'target/in-container-evidence/' }}
+          path: |
+            target/in-container-evidence/
+            target/in-container-evidence-second/
+            target/m3-evidence/
           if-no-files-found: ignore
           retention-days: 7
 

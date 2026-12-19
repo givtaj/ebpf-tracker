@@ -6,7 +6,7 @@ This file tracks notable repo changes in progress on this branch.
 
 ### Changed
 
-- CI: the native amd64 `in-container-alpha` job captures the Axum/PostgreSQL fixture twice in a row with the same runtime package, checks that the first capture is unchanged after the second, and replays both offline with Docker unreachable.
+- CI: the native amd64 `in-container-alpha` job captures the Axum/PostgreSQL fixture twice in a row with the same runtime package, replays both offline with Docker unreachable, and checks that replay leaves both captures unchanged. The job keeps both captures, their logs and the replay receipts as a CI artifact, also when it fails.
 
 ## v0.2.0-alpha.6 - 2026-12-14
 
