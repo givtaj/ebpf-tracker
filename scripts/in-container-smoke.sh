@@ -41,6 +41,7 @@ fi
 output_dir="$(cd -- "${output_dir}" && pwd)"
 context_dir="$(mktemp -d "${TMPDIR:-/tmp}/ebpf-container-context.XXXXXX")"
 project="ebpf-alpha-$(date +%s)-$$"
+printf '%s\n' "${project}" >"${output_dir}/compose-project.txt"
 export FIXTURE_CONTEXT="${context_dir}" FIXTURE_OUTPUT="${output_dir}" FIXTURE_IMAGE="${project}:fixture"
 compose=(docker compose -p "${project}" -f "${fixture_dir}/compose.yaml")
 host_noise_pid=""
