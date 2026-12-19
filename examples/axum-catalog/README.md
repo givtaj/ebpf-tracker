@@ -51,7 +51,9 @@ loopback port, stops the app, copies its JSONL and removes its own container.
 Only the containers are disposable. The built image, whose ID is in
 `$OUT/image-id`, stays on the host, and the pulled base images and build
 layers stay in Docker's build cache. Remove them after the run. The second
-command clears the whole build cache, not only this example's.
+command removes only dangling build cache. To also remove the cached base
+images, add `--all`: that removes all unused build cache, other projects'
+included.
 
 ```sh
 docker image rm "$(cat "$OUT/image-id")"
