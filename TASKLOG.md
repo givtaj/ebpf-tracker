@@ -12,6 +12,10 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ## Active
 
+### First Trace M3
+
+- 2026-12-19 | Task: Capture the Axum/PostgreSQL fixture twice on the native amd64 runner and replay both captures offline (draft pull request #7) | Owner: Claude | Status: completed. Brought up to date with `main` so CI runs on current code; CI result not yet seen. | Output: `.github/workflows/ci.yml`, `scripts/replay-smoke.sh`, `scripts/in-container-smoke.sh`, `CHANGELOG.md`, `TASKLOG.md`
+
 ### Alpha.6 release
 
 - 2026-12-14 | Task: Publish the capture-trust, application-identity, collector-version and no-BTF changes as alpha.6 | Owner: Claude Code | Status: release preparation. CI on `main` passed at `957f314` before the version bump. | Output: tagged release, public archives and alpha validation record
