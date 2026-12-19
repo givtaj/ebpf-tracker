@@ -43,10 +43,10 @@ test("CLI replay distinguishes same-path replacements and repeats partial-file w
   listener.close();
   await once(listener, "close");
 
-  async function replay() {
+  async function replay(env = {}) {
     const child = spawn(tracker, ["replay", file, "--port", String(port), "--interval-ms", "1"], {
       cwd: dir, detached: true, stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, PATH: dir, EBPF_TRACKER_CACHE_DIR: path.join(dir, "cache") }
+      env: { ...process.env, PATH: dir, EBPF_TRACKER_CACHE_DIR: path.join(dir, "cache"), ...env }
     });
     let output = "";
     child.stdout.on("data", chunk => { output += chunk; });
@@ -93,4 +93,11 @@ test("CLI replay distinguishes same-path replacements and repeats partial-file w
     assert.equal(snapshot.firstSkippedLine, 2);
     assert.match(output, /Skipped 1 line that is not a trace record \(first at line 2\)/);
   }
+
+  // A different viewer script (a new release or a local edit) never reuses the old viewer.
+  const edited = path.join(dir, "edited-viewer.js");
+  fs.writeFileSync(edited, fs.readFileSync(path.join(__dirname, "../assets/live-trace-matrix.js"), "utf8") + "\n// edited\n");
+  const fresh = await replay({ EBPF_TRACKER_VIEWER_SCRIPT: edited });
+  assert.notEqual(fresh.url, second.url);
+  assert.notEqual(fresh.snapshot.viewerSha256, second.snapshot.viewerSha256);
 });

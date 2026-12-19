@@ -4,7 +4,8 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const {
-  createState, handleTraceRecord, buildSnapshot, clearTraceState, openOutcome, renderHtml
+  createState, handleTraceRecord, buildSnapshot, clearTraceState, openOutcome, renderHtml,
+  loadLibraryEntry
 } = require("../assets/live-trace-matrix.js");
 
 function open(fields = {}) {
@@ -247,4 +248,16 @@ test("a connect shows where it went when the record says so, escaped, and its de
   assert.ok(shown.includes("127.0.0.1:5432"));
   assert.ok(shown.includes('unix:/run/&lt;img src=x onerror=&quot;alert(1)&quot;&gt;'));
   assert.equal(shown.includes("<img"), false);
+});
+
+test("a library replay that vanished is refused and the current replay keeps playing", () => {
+  const state = createState();
+  state.tracerEnded = true;
+  state.library = [{ id: "gone", title: "Gone", replayFile: path.join(__dirname, "missing.jsonl") }];
+  let stopped = false;
+  state.source = { stop() { stopped = true; } };
+  const result = loadLibraryEntry(state, "gone");
+  assert.equal(result.ok, false);
+  assert.match(result.message, /no longer readable/);
+  assert.equal(stopped, false);
 });

@@ -11,6 +11,9 @@ const DEFAULT_HOST = "127.0.0.1";
 const USER_FACING_TARGET = ["ebpf-tracker", "demo", "session-io-demo"];
 const REPO_FALLBACK_TARGET = ["./target/debug/ebpf-tracker", "demo", "session-io-demo"];
 const MAX_PORT_RETRIES = 16;
+// A viewer is reused only when it runs this exact script, so a new release or a
+// local edit starts a fresh viewer.
+const VIEWER_SHA256 = createHash("sha256").update(fs.readFileSync(__filename)).digest("hex");
 const BUNDLED_REPLAYS = [
   {
     id: "bundled:axum-missing-file",
@@ -554,7 +557,8 @@ async function findReusableViewer(options, desiredCommand, desiredMode, replaySh
       continue;
     }
     // A replay viewer is reused only for the same bytes, not merely the same path.
-    if (snapshot.mode === desiredMode && sameCommand(snapshot.command, desiredCommand) &&
+    if (snapshot.viewerSha256 === VIEWER_SHA256 &&
+        snapshot.mode === desiredMode && sameCommand(snapshot.command, desiredCommand) &&
         (desiredMode !== "replay" || snapshot.replaySha256 === replaySha256)) {
       return { url: `http://${options.host}:${port}`, snapshot };
     }
@@ -1044,6 +1048,7 @@ function buildSnapshot(state) {
     command: state.command,
     mode: state.mode,
     replaySha256: state.replaySha256,
+    viewerSha256: VIEWER_SHA256,
     status: state.status,
     progress: state.progress,
     branding: state.branding,
@@ -1093,6 +1098,14 @@ function loadLibraryEntry(state, entryId) {
   if (state.mode === "live" && !state.tracerEnded) {
     return { ok: false, message: "Finish live capture before switching traces." };
   }
+
+  let capture;
+  try {
+    capture = readReplayCapture(entry.replayFile);
+  } catch {
+    return { ok: false, message: "Selected replay is no longer readable" };
+  }
+
   if (state.source && typeof state.source.stop === "function") {
     state.source.stop("SIGTERM");
   }
@@ -1106,7 +1119,7 @@ function loadLibraryEntry(state, entryId) {
     libraryId: entry.id
   };
 
-  beginSource(state, options);
+  beginSource(state, options, capture);
   broadcast(state, "capture", capturePayload(state));
   return { ok: true, entryId: entry.id, title: entry.title };
 }
@@ -1324,10 +1337,11 @@ function parseCapture(text, focusComm) {
   let skipped = 0;
   let firstSkippedLine = null;
   for (const [index, line] of text.split(/\r?\n/).entries()) {
-    if (!line.trim()) continue;
+    const trimmed = line.trim(); // Also drops a leading UTF-8 byte-order mark.
+    if (!trimmed) continue;
     let record = null;
     try {
-      record = JSON.parse(line);
+      record = JSON.parse(trimmed);
     } catch {
       // Counted below. Later records in the file are still read.
     }
@@ -3900,5 +3914,6 @@ function traceReader(report) {
 
 module.exports = {
   createState, handleTraceRecord, buildSnapshot, clearTraceState, openOutcome,
-  renderHtml, analyzeCapture, summarize, parseCapture, beginSource, buildSessionMap
+  renderHtml, analyzeCapture, summarize, parseCapture, beginSource, buildSessionMap,
+  loadLibraryEntry
 };

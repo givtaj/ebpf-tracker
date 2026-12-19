@@ -14,16 +14,17 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ### Trace reading redesign
 
+- 2026-12-19 | Address the #18 review: run every viewer test in CI, list what the reader removes, keep the first record after a byte-order mark, survive a vanished library trace, tie viewer reuse to the viewer script, document file size limits and site figure sources | Claude | Completed | `.github/workflows/ci.yml`, `crates/ebpf-tracker-viewer/assets/live-trace-matrix.js`, `crates/ebpf-tracker-viewer/tests/`, `crates/ebpf-tracker-viewer/README.md`, `CHANGELOG.md`, `site/README.md`
 - 2026-12-19 | Port the replay checks from #9: reuse a viewer only for the same capture bytes and report the first skipped line | Claude | Completed | `crates/ebpf-tracker-viewer/assets/live-trace-matrix.js`, `scripts/render-trace-report.js`, `crates/ebpf-tracker-viewer/tests/replay-reuse.test.cjs`, `scripts/release-check.sh`, `crates/ebpf-tracker-viewer/README.md`
 - 2026-12-14 | Apply design lessons from ebpf.io and clarify the technology reference | Codex | Completed locally | Site, map and `output/playwright/wordmark.png`
 - 2026-12-14 | Build an interactive full-session map, event drill-down and local previews | Codex | Completed locally | Viewer and offline report, `output/playwright/maps/`
 - 2026-12-14 | Check map grouping and edge counts against real captures and bundled fixtures and add regression tests | Data reviewer | Completed | `crates/ebpf-tracker-viewer/tests/session-map.test.cjs`
 
-- 2026-12-14 | Rebuild the viewer, report and website around the investigation, verify browser behavior and refresh handoff | Codex | Completed locally | [Review](docs/trace-reading-review.md), `output/playwright/index.html`
+- 2026-12-14 | Rebuild the viewer, report and website around the investigation, verify browser behavior and refresh handoff | Codex | Completed locally | `output/playwright/index.html`
 - 2026-12-14 | Develop the website’s new interactive vector trace illustration | Illustration agent | Completed | `site/trace.js`
 - 2026-12-14 | Check interaction and data edge cases and add regression tests | QA agent | Completed | Viewer tests and review feedback
 
-- 2026-12-14 | Redesign the offline viewer and report, verify replay, live mode and all captures | Codex | Completed locally | [Review](docs/trace-reading-review.md), `output/playwright/index.html`
+- 2026-12-14 | Redesign the offline viewer and report, verify replay, live mode and all captures | Codex | Completed locally | `output/playwright/index.html`
 - 2026-12-14 | Extend the public explorer with the retry trace and align the site | Site agent | Completed | `site/`
 - 2026-12-14 | Capture original desktop and phone baselines | Screenshot agent | Completed | `output/playwright/before/`
 - 2026-12-14 | Cross-check trace attribution and outcome semantics | Data reviewer | Completed | Viewer tests and review note

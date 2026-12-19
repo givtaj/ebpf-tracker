@@ -64,6 +64,12 @@ test("capture extent includes final metrics, bad lines are counted, missing time
   assert.deepEqual(capture.rows.map(r => [r.time, r.status]), [[1, "pending"], [null, "unknown"]]);
 });
 
+test("a leading UTF-8 byte-order mark does not cost the first record", () => {
+  const { records, skipped } = parseCapture("\uFEFF" + JSON.stringify(connect("db")) + "\n");
+  assert.equal(records.length, 1);
+  assert.equal(skipped, 0);
+});
+
 test("all bundled fixtures keep every syscall, including legacy unknowns", () => {
   const directory = path.join(__dirname, "../demo-library");
   for (const name of readdirSync(directory).filter(name => name.endsWith(".jsonl"))) {

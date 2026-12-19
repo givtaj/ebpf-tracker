@@ -30,8 +30,9 @@ cargo viewer --speed 2 --interval-ms 50 --focus-comm node \
 The bundled fixtures use the shared JSON contract, including `open_at` for the
 JSON event kind (`openat` remains the raw/aggregate spelling).
 
-Repeating a replay command reuses a running viewer when the capture bytes
-match. Replacing a file at the same path opens a new viewer. The original
+Repeating a replay command reuses a running viewer when the capture bytes and
+the viewer script match. Replacing a file at the same path, or running a
+different release or an edited viewer script, opens a new viewer. The original
 viewer stays available for comparison.
 
 ## Read a capture
@@ -91,6 +92,20 @@ for CLI tools. Its recent lists are separate from the full event browser.
 - **Compare** opens a second JSONL file entirely in your browser.
   Compare connect attempts and matched bytes by address alongside capture
   health. The file stays local.
+
+### What a capture cannot show
+
+A matched write is an inference from capture order, PID and descriptor. It
+measures the bytes Linux accepted. A connect that returned EINPROGRESS has no
+recorded final result, and remote delivery and HTTP causality are not in the
+trace. Path length limits include names of exactly the limit length. Folding
+Git ENOENT checks as possible probes is a heuristic.
+
+Recording these fields would close the gaps: descriptor lifecycle (close,
+duplication and inheritance), connection completion, parent PID, executable
+arguments with redaction, exit status, per-call start and duration, read and
+accept events, and optional application request IDs. They would allow explicit
+process trees, process lifetimes, peer attribution and request correlation.
 
 ## Standalone HTML report
 
@@ -177,5 +192,8 @@ discovers `.log` files under root `logs/` and `examples/*/logs/`.
 - Fixtures are curated examples, not compatibility or performance evidence.
 - Trace records can expose process names, PIDs, file paths, and command
   metadata; inspect captures before sharing.
+- Replay reads the whole file into memory and sends every record to each
+  open browser tab, which then holds them all. A file over roughly half a
+  gigabyte stops the viewer with an error. No test covers large files.
 - The viewer consumes whatever normalized stream it receives and cannot enforce
   upstream probe scope.

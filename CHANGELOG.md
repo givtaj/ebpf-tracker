@@ -3,15 +3,22 @@
 This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
+- The trace reader replaces the matrix dashboard. Removed: the matrix animation, the counter tiles, the process bars and session journey map, the sponsor and branding card, the formatted dataset panel (live mode now shows the dataset status as JSON in its diagnostics), the fast-forward button and the jump-size knob.
+- Replay now keeps the recorded time between records, scaled by the chosen speed, so a long pause in a capture is a long pause on screen. Before, each gap between records was shortened or stretched to 40 to 350 ms. `--interval-ms` still plays records at a fixed interval.
+- The viewer's `/events` stream uses new event names. `snapshot` became `capture` (sent on connect and when the trace changes) and `position` (progress and replay state), `event` and `aggregate` became `record`, and `stderr` became `diagnostics`, which carries the last 8,192 characters of output. `status` is now sent only when the viewer stops.
+- The standalone HTML report now needs JavaScript. It embeds the reader and the trace data, where before it was static HTML.
+- A capture that starts with a UTF-8 byte-order mark keeps its first record.
+- Choosing a library trace whose file has gone now shows an error and leaves the current replay playing, where before the viewer exited.
+- A replay viewer is reused only when it runs the same viewer script, so a new release or a local change starts a new viewer. `/snapshot` reports the script's SHA-256 as `viewerSha256`.
+- CI runs every viewer test in the `test` job.
 - Check the capture's SHA-256 before reusing a replay viewer, so a file replaced at the same path opens a new viewer. Replay keeps the readable records and reports how many lines it skipped, and the first one, in the terminal and the capture health details.
-- Update the synthetic walkthrough image and the review with session map coverage across replay, live input and offline reports.
+- Update the synthetic walkthrough image with session map coverage across replay, live input and offline reports.
 - Use the eBPF spelling on the site and in both readers while preserving the ebpf-tracker command. Link the official introduction from the capture guide.
 - Add a searchable session map to the live viewer, replay and offline reports. Inspect calls by command, PID, path, address or link, then open the selection in the timeline.
-- Update the walkthrough and review notes with the new inspector, session overview, phone navigation and keyboard checks.
+- Update the walkthrough with the new inspector, session overview, phone navigation and keyboard checks.
 - Make same-time calls individually selectable and compare connection counts by address, with a chart for the largest difference.
 - Use a shared trace workspace for replay, live input and offline reports. Show related writes, keep live selection stable and limit comparisons to relevant records.
 - Draw each site story as two selectable ribbons, use the new light theme, and keep Previous and Next inside the selected results.
-- The trace reading review documents the tested capture totals, UI changes and remaining limits of the event contract.
 - The HTML report now embeds the same full timeline, filters, comparisons and trace data as the viewer. The source walkthrough covers report export and the limits of inferred writes.
 - The offline viewer and live dashboard now share a capture overview, health details, timeline, event filters and Linux result inspector. Saved traces support browser-local comparison.
 - Replay keeps the original event clock through pause, step and seek. Live history is bounded separately from cumulative snapshot counts.
