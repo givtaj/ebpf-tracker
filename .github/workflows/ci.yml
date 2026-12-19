@@ -33,6 +33,16 @@ jobs:
       - name: Build
         run: cargo build --workspace --locked
 
+      - name: Install Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      # The glob picks up new test files. replay-reuse uses the debug CLI built above.
+      - name: Viewer tests
+        run: node --test crates/ebpf-tracker-viewer/tests/*.test.cjs
+
       - name: Check standalone Axum fixture formatting
         run: cargo fmt --manifest-path examples/axum-container/Cargo.toml --check
 

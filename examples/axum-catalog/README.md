@@ -15,8 +15,9 @@ node crates/ebpf-tracker-viewer/assets/live-trace-matrix.js \
 
 Open the loopback URL printed in the terminal. Select **Inspect failed file
 opens** to see `axum-worker` and `/data/fixture-missing-input.txt` returning
-`-2` (`ENOENT`). **Recent Events** shows the successful control. This sample
-uses the [bundled Axum fixture](../../README.md#try-a-missing-file-investigation).
+`-2` (`ENOENT`). In **Events**, select **Successful** to see the successful
+control. This sample uses the
+[bundled Axum fixture](../../README.md#try-a-missing-file-investigation).
 The catalog below uses its own paths. Press Ctrl-C to close each viewer.
 
 ## Collect two sessions on native Linux x86_64
@@ -85,8 +86,8 @@ python3 examples/axum-catalog/capture.py --verify-only "$OUT"
 ```
 
 Compare the paths, worker PID and results in the viewer with `receipt.json`.
-Use the replay controls to step back if the successful open has scrolled out
-of **Recent Events**. The final command verifies the two SHA-256 digests and
+**Events** lists the whole capture: select **Failed** or **Successful** to
+filter the opens. The final command verifies the two SHA-256 digests and
 the recorded outcomes offline. A cold trial passes when an independent
 operator observes both expected results from a clean start and verification
 succeeds. The HTTP responses come from the toy's known handlers. The trace

@@ -134,7 +134,7 @@ Expected observable outcome:
 - dashboard mode opens or clearly prints its URL;
 - the demo session is recognizable and its replay artifact is preserved;
 - replay works without a live privileged trace;
-- play, pause, step, speed, and jump controls affect playback; and
+- restart, play, pause, step, speed, and the time scrubber affect playback; and
 - bind/port failures are explicit rather than yielding an empty page.
 
 The browser dashboard is a local development surface, not an authenticated
