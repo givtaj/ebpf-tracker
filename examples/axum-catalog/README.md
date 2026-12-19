@@ -31,6 +31,8 @@ Use Python 3.9+, a local rootful Docker Engine on `/var/run/docker.sock`,
 Buildx with the default BuildKit builder and working kernel eBPF and tracefs.
 The [Dockerfile](./Dockerfile) downloads the checksum-pinned
 [alpha.5 amd64 runtime](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.5).
+It pins the `ebpf-tracker-runtime` package at `0.2.0~alpha.5` and moves to a
+newer release only after that release passes a native Linux run.
 The build needs access to GitHub release assets, Docker Hub, crates.io and
 the [Debian snapshot](./debian.sources). For a cold trial start with an
 already clean host and record the initial cache state.
@@ -46,6 +48,15 @@ The runner builds once with `--pull --no-cache` and starts two containers
 in sequence from the same image ID. Each runs the agent as root and the app
 as the unprivileged `catalog` user. The runner sends requests over a random
 loopback port, stops the app, copies its JSONL and removes its own container.
+Only the containers are disposable. The built image, whose ID is in
+`$OUT/image-id`, stays on the host, and the pulled base images and build
+layers stay in Docker's build cache. Remove them after the run. The second
+command clears the whole build cache, not only this example's.
+
+```sh
+docker image rm "$(cat "$OUT/image-id")"
+docker builder prune
+```
 The build has a 30-minute limit. Each session allows 40 seconds for readiness,
 75 seconds for the app and 20 seconds for Docker shutdown.
 
