@@ -4,6 +4,37 @@
 
 The [tag workflow](https://github.com/givtaj/ebpf-tracker/actions/workflows/release.yml?query=branch%3Av0.2.0-alpha.7) runs the strict release gate, builds and tests the two native runtime packages, including the eight capture cases and the Axum/PostgreSQL acceptance on Bookworm's bpftrace 0.17, and runs `ebpf-tracker replay --example` from the assembled Linux archive with a fresh cache. The [release verification record on main](https://github.com/givtaj/ebpf-tracker/blob/main/docs/alpha-validation.md) tracks the subsequent public downloads.
 
+## Published alpha.7 — 2026-12-19
+
+**Published; the fresh download checks are pending.** The annotated tag
+`v0.2.0-alpha.7` (`dda123217ac344e36216d1137ea9f8e289908bea`) points to
+`9c127bbcc4d30aa4af001581d910f4c30a2a5381`, the squash merge of
+[PR #20](https://github.com/givtaj/ebpf-tracker/pull/20). GitHub published the
+prerelease at 17:46:11 UTC.
+[Release and downloads](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.7)
+
+The pre-tag CI and catalog example on `9c127bb`, the tag CI and all seven
+release jobs passed on the first attempt; jobs that do not run for their event
+were skipped. The release jobs were strict validation, both CLI builds, both
+native runtime-package gates, asset assembly and publication, from 17:36:51 to
+17:46:16 UTC.
+[Pre-tag CI](https://github.com/givtaj/ebpf-tracker/actions/runs/50517396018) · [Catalog example](https://github.com/givtaj/ebpf-tracker/actions/runs/50517396058) · [Tag CI](https://github.com/givtaj/ebpf-tracker/actions/runs/50518287907) · [Release workflow](https://github.com/givtaj/ebpf-tracker/actions/runs/50518287943)
+
+The release text names the Linux x86_64 and Intel macOS host CLIs and the
+native Linux amd64 and arm64 runtime packages. These are the five published
+files and the digests GitHub records for them:
+
+| Asset | Bytes | SHA-256 |
+| --- | --- | --- |
+| `SHA256SUMS` | 469 | `7c83c99135db431d73728c961e92550223aefd38a1beaf23b257626f28e6d349` |
+| `ebpf-tracker-runtime_0.2.0-alpha.7_amd64.deb` | 349,832 | `9afebdefb2c45cec97f240c556480f7698f69c9ce308538e9c1311ac38430f47` |
+| `ebpf-tracker-runtime_0.2.0-alpha.7_arm64.deb` | 321,764 | `562acfa45ed965b2d0eb417a5da45639590b23952e22a17476f26744558e7509` |
+| `ebpf-tracker-v0.2.0-alpha.7-x86_64-apple-darwin.tar.gz` | 2,758,994 | `37843ff05b4508bb618e127022871ab22e4043bfd77403ae7d66f65ecaecbe78` |
+| `ebpf-tracker-v0.2.0-alpha.7-x86_64-unknown-linux-gnu.tar.gz` | 2,906,600 | `4fb9607471ede828e0fc3bf79bb69818b68777c8f551a5754e2bb0604ff251e9` |
+
+Not yet checked: a fresh download of the five files against `SHA256SUMS`, and
+`ebpf-tracker replay --example` from the downloaded host CLI.
+
 ## Alpha.6 release verification
 
 The [tag workflow](https://github.com/givtaj/ebpf-tracker/actions/workflows/release.yml?query=branch%3Av0.2.0-alpha.6) runs the strict release gate, builds and tests the two native runtime packages, including the eight capture cases and the Axum/PostgreSQL acceptance on Bookworm's bpftrace 0.17, and runs `ebpf-tracker replay --example` from the assembled Linux archive with a fresh cache. Every change it ships passed the same native gates on `main` before the tag. The [release verification record on main](https://github.com/givtaj/ebpf-tracker/blob/main/docs/alpha-validation.md) tracks the subsequent public downloads.

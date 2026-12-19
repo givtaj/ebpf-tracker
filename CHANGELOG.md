@@ -38,6 +38,10 @@ This file tracks notable repo changes in progress on this branch.
 - Viewer analysis groups every program, failed open and address, tracks writes by PID and descriptor and distinguishes pending connections from failed attempts.
 - CI: the native amd64 `in-container-alpha` job captures the Axum/PostgreSQL fixture twice in a row with the same runtime package, replays both offline with Docker unreachable, and checks that replay leaves both captures unchanged. The job keeps both captures, their logs and the replay receipts as a CI artifact, also when it fails.
 
+### Verification
+
+- Record the published prerelease: the tag, every CI and release run, and the size and SHA-256 that GitHub publishes for each of the five files. [Verification record](docs/alpha-validation.md#published-alpha7--2026-12-19)
+
 ## v0.2.0-alpha.6 - 2026-12-14
 
 ### Added
