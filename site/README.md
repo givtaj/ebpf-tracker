@@ -6,7 +6,7 @@ fixture `crates/ebpf-tracker-viewer/demo-library/axum-missing-file.jsonl`.
 ## Figures from captures outside this repository
 
 Three examples quote captures that are not checked in. They were added on
-14 December 2026 in commit `adbcf79`.
+14 December 2026.
 
 - **Retry story** (`explorer.js`): the session header and lines 201, 202, 204
   and 205 of `api-perrequest.jsonl`, copied unchanged. The header names

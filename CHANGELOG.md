@@ -19,7 +19,7 @@ This file tracks notable repo changes in progress on this branch.
 - Choosing a library trace whose file has gone now shows an error and leaves the current replay playing, where before the viewer exited.
 - A replay viewer is reused only when it runs the same viewer script, so a new release or a local change starts a new viewer. `/snapshot` reports the script's SHA-256 as `viewerSha256`.
 - CI runs every viewer test in the `test` job.
-- Check the capture's SHA-256 before reusing a replay viewer, so a file replaced at the same path opens a new viewer. Replay keeps the readable records and reports how many lines it skipped, and the first one, in the terminal and the capture health details.
+- Check the capture's SHA-256 before reusing a replay viewer, so a file replaced at the same path opens a new viewer. Replay keeps the readable records and reports how many lines it skipped, and the first one, in the terminal and the capture health details. A session `.log` mixes program output with records, so its replay counts each output line as skipped and shows the health badge in red.
 - Update the synthetic walkthrough image with session map coverage across replay, live input and offline reports.
 - Use the eBPF spelling on the site and in both readers while preserving the ebpf-tracker command. Link the official introduction from the capture guide.
 - Add a searchable session map to the live viewer, replay and offline reports. Inspect calls by command, PID, path, address or link, then open the selection in the timeline.

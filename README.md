@@ -32,8 +32,10 @@ terminal to close the viewer. [Inspect the two open records](./crates/ebpf-track
 ### Try the redesigned viewer from source
 
 The checkout adds a whole-session timeline, interactive session map, capture
-health and an event inspector. The published alpha.6 binary shown above has
-the earlier interface.
+health and an event inspector. This trace reader replaces the matrix
+dashboard, whose animation, counter tiles, process bars, journey map, branding
+card and fast-forward controls are gone. The published alpha.6 binary shown
+above has the earlier interface.
 Use Node.js to try the same example from this checkout.
 
 ```sh
