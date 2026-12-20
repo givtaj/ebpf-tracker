@@ -1,8 +1,58 @@
 # In-container alpha validation
 
-## Alpha.7 release verification
+## Published alpha.7 — 2026-12-19
 
-The [tag workflow](https://github.com/givtaj/ebpf-tracker/actions/workflows/release.yml?query=branch%3Av0.2.0-alpha.7) runs the strict release gate, builds and tests the two native runtime packages, including the eight capture cases and the Axum/PostgreSQL acceptance on Bookworm's bpftrace 0.17, and runs `ebpf-tracker replay --example` from the assembled Linux archive with a fresh cache. The [release verification record on main](https://github.com/givtaj/ebpf-tracker/blob/main/docs/alpha-validation.md) tracks the subsequent public downloads.
+**Passed.** The publicly downloaded Intel macOS host CLI replayed the bundled
+Axum example from an empty directory using a fresh viewer cache. The annotated
+tag `v0.2.0-alpha.7` (`dda123217ac344e36216d1137ea9f8e289908bea`) points to
+`9c127bbcc4d30aa4af001581d910f4c30a2a5381`, the squash merge of
+[PR #20](https://github.com/givtaj/ebpf-tracker/pull/20). GitHub published the
+prerelease at 17:46:11 UTC.
+[Release and downloads](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.7)
+
+The pre-tag CI and catalog example on `9c127bb`, the tag CI and all seven
+release jobs passed on the first attempt; jobs that run only on other refs were
+skipped. The release workflow ran from 17:36:51 to 17:46:16 UTC: strict
+validation, both CLI builds, both native runtime-package gates, asset assembly
+and publication. The runtime-package gates ran the eight capture cases and the
+Axum/PostgreSQL acceptance on Bookworm's bpftrace 0.17, and the assembly job
+ran `ebpf-tracker replay --example` from the unpacked Linux archive with a
+fresh cache.
+[Pre-tag CI](https://github.com/givtaj/ebpf-tracker/actions/runs/50517396018) · [Catalog example](https://github.com/givtaj/ebpf-tracker/actions/runs/50517396058) · [Tag CI](https://github.com/givtaj/ebpf-tracker/actions/runs/50518287907) · [Release workflow](https://github.com/givtaj/ebpf-tracker/actions/runs/50518287943)
+
+The release text lists the four downloads with their exact architectures: the
+Linux x86_64 and Intel macOS host CLIs and the native Linux amd64 and arm64
+runtime packages.
+
+### Fresh public binary check
+
+The check ran from 20:30 to 20:32 UTC. The Intel macOS CLI from a fresh
+download ran `ebpf-tracker replay --example` under Rosetta on Apple Silicon
+macOS 27.2.1 with Node.js 22.20.0. It started in an empty directory outside any
+checkout with a new `EBPF_TRACKER_CACHE_DIR`, and the viewer script and example
+it wrote to that cache match the tag's files byte for byte. The browser opener
+was stubbed and the result was read from the viewer's `/snapshot` response:
+**one failed open, one successful open and zero unknown outcomes**, with no
+skipped lines. The worker `axum-worker` opened `/data/file-open-control.txt`
+successfully and received `-2` / `ENOENT` opening
+`/data/fixture-missing-input.txt`. A SIGINT to the Node viewer then closed it.
+
+### Public asset integrity
+
+All five files were downloaded from the release. Their sizes and SHA-256
+digests matched GitHub's published metadata, the four binary assets matched the
+original `SHA256SUMS`, and `scripts/verify-release-artifacts.sh` from the tag
+accepted both CLI archives. The Linux CLI and the two runtime packages were not
+run from this download; the release workflow's assembly job checked these same
+files before publishing.
+
+| Asset | Bytes | SHA-256 |
+| --- | --- | --- |
+| `SHA256SUMS` | 469 | `7c83c99135db431d73728c961e92550223aefd38a1beaf23b257626f28e6d349` |
+| `ebpf-tracker-runtime_0.2.0-alpha.7_amd64.deb` | 349,832 | `9afebdefb2c45cec97f240c556480f7698f69c9ce308538e9c1311ac38430f47` |
+| `ebpf-tracker-runtime_0.2.0-alpha.7_arm64.deb` | 321,764 | `562acfa45ed965b2d0eb417a5da45639590b23952e22a17476f26744558e7509` |
+| `ebpf-tracker-v0.2.0-alpha.7-x86_64-apple-darwin.tar.gz` | 2,758,994 | `37843ff05b4508bb618e127022871ab22e4043bfd77403ae7d66f65ecaecbe78` |
+| `ebpf-tracker-v0.2.0-alpha.7-x86_64-unknown-linux-gnu.tar.gz` | 2,906,600 | `4fb9607471ede828e0fc3bf79bb69818b68777c8f551a5754e2bb0604ff251e9` |
 
 ## Alpha.6 release verification
 

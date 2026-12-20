@@ -14,7 +14,7 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ### Alpha.7 release
 
-- 2026-12-19 | Task: Prepare alpha.7 | Owner: Claude | Status: release preparation. #7, #18 and #19 are merged, #9's `.log` replay rule is ported, and the README, CLI guide, viewer README, site links and release notes describe the trace reader; the tag waits for the user | Output: `CHANGELOG.md`, `site/index.html`, `crates/ebpf-tracker-viewer/README.md`, `crates/ebpf-tracker-viewer/tests/site-explorer.test.cjs`, `Cargo.toml`, `Cargo.lock`, `crates/ebpf-tracker-agent/Cargo.toml`, `README.md`, `RELEASE.md`, `docs/cli.md`, `docs/alpha-scope.md`, `docs/in-container.md`, `docs/alpha-validation.md`, `examples/axum-container/README.md`, `crates/ebpf-tracker-events/README.md`, `.github/release-notes.md`, `TASKLOG.md`
+- 2026-12-19 | Task: Prepare alpha.7 | Owner: Claude | Status: released. #7, #18, #19 and #20 are merged; the tag `v0.2.0-alpha.7` on `9c127bb` published the prerelease at 17:46 UTC after every release job passed, and the fresh download checks passed the same day | Output: v0.2.0-alpha.7, PR #20 and `docs/alpha-validation.md`
 
 ### Alpha.6 release
 
