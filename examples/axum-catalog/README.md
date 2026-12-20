@@ -31,8 +31,8 @@ Keep sensitive workloads and credentials off the host.
 Use Python 3.9+, a local rootful Docker Engine on `/var/run/docker.sock`,
 Buildx with the default BuildKit builder and working kernel eBPF and tracefs.
 The [Dockerfile](./Dockerfile) downloads the checksum-pinned
-[alpha.5 amd64 runtime](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.5).
-It pins the `ebpf-tracker-runtime` package at `0.2.0~alpha.5` and moves to a
+[alpha.7 amd64 runtime](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.7).
+It pins the `ebpf-tracker-runtime` package at `0.2.0~alpha.7` and moves to a
 newer release only after that release passes a native Linux run.
 The build needs access to GitHub release assets, Docker Hub, crates.io and
 the [Debian snapshot](./debian.sources). For a cold trial start with an
