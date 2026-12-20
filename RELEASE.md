@@ -12,7 +12,7 @@ reference service. The selected integration installs the native agent inside
 the API image. The isolated Axum/PostgreSQL acceptance must pass against the
 actual amd64 and arm64 Debian packages on their native Linux architectures;
 generic command/replay checks do not approve this release. A workspace version
-does not establish publication. Both runtime gates, both host CLI archives,
+does not establish publication. Both runtime gates, all three host CLI archives,
 asset assembly and checksums must pass before publication. Record the exact
 tag, workflow and downloaded-artifact results in [alpha validation](./docs/alpha-validation.md).
 
@@ -107,7 +107,7 @@ through the installed binary. Any failure prevents publication.
 
 Pull requests and `main` run the strict Linux gate as well. The release
 workflow also supports manual dispatch on a selected revision: it validates,
-builds both runtime packages and both CLI archives, and assembles checksums as
+builds both runtime packages and all three CLI archives, and assembles checksums as
 Actions artifacts without publishing. Only an annotated release-tag push starts
 publication.
 
@@ -126,7 +126,7 @@ git push origin vX.Y.Z
 
 For this release use `v0.2.0-alpha.7` in place of `vX.Y.Z`.
 
-6. Wait for every `release` workflow job to pass: strict validation, both native runtime-package gates, both CLI platform builds, asset assembly, and publication.
+6. Wait for every `release` workflow job to pass: strict validation, both native runtime-package gates, all three CLI platform builds, asset assembly, and publication.
 7. Download the public assets afresh, verify their checksums, and confirm the release notes describe the exact supported architectures.
 
 Do not publish a partial release or manually bypass a failed workflow. Fix the
@@ -134,16 +134,17 @@ problem and cut a new patch version if a public tag is already wrong.
 
 ## Artifact Sanity Checks
 
-The workflow requires both CLI archives, both Bookworm runtime packages, and
-`SHA256SUMS` (five public assets):
+The workflow requires three CLI archives, both Bookworm runtime packages, and
+`SHA256SUMS` (six public assets):
 
 - `x86_64-unknown-linux-gnu`
 - `x86_64-apple-darwin`
+- `aarch64-apple-darwin`
 - `ebpf-tracker-runtime_0.2.0-alpha.7_amd64.deb`
 - `ebpf-tracker-runtime_0.2.0-alpha.7_arm64.deb`
 
-The CLI targets remain Linux x86_64 and Intel macOS. An ARM64 runtime `.deb`
-does not establish availability of an ARM64 host CLI archive.
+The CLI targets are Linux x86_64, Intel macOS and Apple Silicon macOS. An ARM64
+runtime `.deb` does not establish availability of a Linux ARM64 host CLI archive.
 
 Each archive must contain one top-level directory with the executable
 `ebpf-tracker` binary, `LICENSE`, and `README.md`. To validate downloaded or
@@ -174,7 +175,7 @@ before generating the combined manifest. Never regenerate a downloaded
   with Node.js from an empty directory outside any checkout using a fresh
   `EBPF_TRACKER_CACHE_DIR`. Confirm the viewer shows a failed `ENOENT` open by
   `axum-worker` and a successful control, then close it.
-- Verify the public tag, generated notes, both CLI archives, both runtime packages, and the original checksum file.
+- Verify the public tag, generated notes, all three CLI archives, both runtime packages, and the original checksum file.
 - Restore an empty `Unreleased` section for the next cycle.
 - Record release problems in [TASKLOG.md](./TASKLOG.md).
 

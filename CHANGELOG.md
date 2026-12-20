@@ -4,6 +4,12 @@ This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
 
+### Added
+
+- Add an Apple Silicon macOS CLI archive (`aarch64-apple-darwin`) to the
+  release workflow. GitHub's arm64 macOS runner builds it, and the release
+  asset check requires it.
+
 ## v0.2.0-alpha.7 - 2026-12-19
 
 ### Added

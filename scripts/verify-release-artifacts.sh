@@ -64,6 +64,7 @@ fi
 expected_targets=(
   x86_64-unknown-linux-gnu
   x86_64-apple-darwin
+  aarch64-apple-darwin
 )
 
 shopt -s nullglob

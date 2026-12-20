@@ -51,6 +51,10 @@ for tag in v0.1.1 v0.2.0-alpha.1; do
     fail "accepted incomplete platform set for ${tag}"
   fi
   make_archive "${tag}" x86_64-apple-darwin
+  if bash "${script_dir}/verify-release-artifacts.sh" --dist "${tmp_root}/dist" --tag "${tag}" > "${tmp_root}/output" 2>&1; then
+    fail "accepted a platform set without Apple Silicon for ${tag}"
+  fi
+  make_archive "${tag}" aarch64-apple-darwin
   bash "${script_dir}/verify-release-artifacts.sh" --dist "${tmp_root}/dist" --tag "${tag}"
 done
 
