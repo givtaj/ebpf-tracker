@@ -4,6 +4,14 @@ This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
 
+### Removed
+
+- Removed the viewer's unused `forward` and `set_step_size` replay controls and its unused `branding` state, which `/snapshot` no longer reports.
+
+### Fixed
+
+- The "Failed to start" link in the session overview no longer shows `&amp;` and similar in its tooltip.
+
 ## v0.2.0-alpha.7 - 2026-12-19
 
 ### Added
