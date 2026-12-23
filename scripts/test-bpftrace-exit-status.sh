@@ -30,6 +30,12 @@ case "${FIXTURE_TRACER_MODE:-run}" in
   invalid-status) printf 'invalid\n' > "${EBPF_TRACKER_STATUS_FILE}"; exit 0 ;;
   out-of-range-status) printf '256\n' > "${EBPF_TRACKER_STATUS_FILE}"; exit 0 ;;
   tracer-failure) exit 41 ;;
+  records)
+    echo 'openat comm=fixture pid=1 file=/before'
+    "${FIXTURE_HELPER}"
+    echo 'openat comm=fixture pid=1 file=/after'
+    exit 0
+    ;;
 esac
 "${FIXTURE_HELPER}"
 # Deliberately ignore the supervisor's exit status.
@@ -103,6 +109,21 @@ run_case 'invalid status fails closed' 125 invalid-status /bin/sh -c 'exit 0'
 run_case 'out-of-range status fails closed' 125 out-of-range-status /bin/sh -c 'exit 0'
 run_case 'status handoff is absent from workload environment' 0 run /bin/sh -c 'test "${EBPF_TRACKER_STATUS_FILE+set}" != set'
 run_case 'argument boundaries and literals survive' 0 run /bin/bash "${tmp_root}/argument-check" '' 'two words' "single'quote" '$(exit 77)'
+
+expect_output() {
+  [[ "$(cat "${tmp_root}/stdout")" == "$1" && "$(cat "${tmp_root}/stderr")" == "$2" ]] || {
+    cat "${tmp_root}/stdout" "${tmp_root}/stderr" >&2
+    printf 'test-bpftrace-exit-status: FAIL: command output is on the wrong stream\n' >&2
+    exit 1
+  }
+}
+
+# The fake bpftrace prints one record before the command's output and one after.
+command_output='printf "10%%"; printf " warning " >&2; echo "@total: 7"'
+EBPF_TRACKER_EMIT=jsonl run_case 'JSONL mode keeps command output away from the records' 0 records /bin/sh -c "${command_output}"
+expect_output $'openat comm=fixture pid=1 file=/before\nopenat comm=fixture pid=1 file=/after' '10% warning @total: 7'
+EBPF_TRACKER_EMIT=raw run_case 'raw mode keeps command output on stdout' 0 records /bin/sh -c "${command_output}"
+expect_output $'openat comm=fixture pid=1 file=/before\n10%@total: 7\nopenat comm=fixture pid=1 file=/after' ' warning '
 
 if script --version 2>/dev/null | grep -q 'util-linux'; then
   EBPF_TRACKER_INTERACTIVE_PTY=1 run_case 'PTY workload status' 23 run /bin/sh -c 'exit 23'

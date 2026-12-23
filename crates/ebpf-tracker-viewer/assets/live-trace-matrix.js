@@ -225,50 +225,11 @@ function commandExistsOnPath(command) {
   return false;
 }
 
+// The viewer needs a session log and JSON records. The rest runs as it was
+// given: an option after the command's name belongs to that command.
 function ensureTrackerArgsJsonl(args) {
-  if (!args.length) {
-    return ["--log-enable", "--emit", "jsonl", "--transport", "bpftrace"];
-  }
-
-  const hasTransport = args.some((arg) => arg === "--transport" || arg.startsWith("--transport="));
-  const hasLogEnable = args.includes("--log-enable");
-
-  if (args[0] === "demo") {
-    return [
-      "demo",
-      ...(hasLogEnable ? [] : ["--log-enable"]),
-      "--emit",
-      "jsonl",
-      ...(hasTransport ? [] : ["--transport", "bpftrace"]),
-      ...stripEmitArgs(args.slice(1))
-    ];
-  }
-
-  return [
-    ...(hasLogEnable ? [] : ["--log-enable"]),
-    "--emit",
-    "jsonl",
-    ...(hasTransport ? [] : ["--transport", "bpftrace"]),
-    ...stripEmitArgs(args)
-  ];
-}
-
-function stripEmitArgs(args) {
-  const filtered = [];
-
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    if (arg === "--emit") {
-      index += 1;
-      continue;
-    }
-    if (arg.startsWith("--emit=")) {
-      continue;
-    }
-    filtered.push(arg);
-  }
-
-  return filtered;
+  const added = ["--log-enable", "--emit", "jsonl"];
+  return args[0] === "demo" ? ["demo", ...added, ...args.slice(1)] : [...added, ...args];
 }
 
 function isTrackerBinary(program) {
@@ -3900,7 +3861,7 @@ function traceReader(report) {
 }
 
 module.exports = {
-  createState, handleTraceRecord, buildSnapshot, clearTraceState, openOutcome,
+  parseArgs, createState, handleTraceRecord, buildSnapshot, clearTraceState, openOutcome,
   renderHtml, analyzeCapture, summarize, parseCapture, beginSource, buildSessionMap,
   loadLibraryEntry
 };

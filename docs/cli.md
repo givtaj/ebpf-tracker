@@ -277,7 +277,8 @@ ebpf-tracker --emit jsonl cargo run
 ```
 
 In JSONL mode, build output, application output, warnings, and runtime errors
-remain on `stderr`. Downstream examples from a source checkout:
+remain on `stderr`. With the default transport, a line that your command prints
+is never read as a trace record. Downstream examples from a source checkout:
 
 ```bash
 ebpf-tracker --emit jsonl cargo run | cargo dataset --test-name cargo-run-smoke

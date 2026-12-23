@@ -1,7 +1,8 @@
 #!/bin/sh
 # Stand-in for Docker in tests/exit_status.rs. A build ends with $BUILD_STATUS.
-# A run starts the traced command, which ends with $RUN_STATUS. As with the
-# real one, `run --build` starts nothing when the image cannot be built.
+# A run starts the traced command, which prints $RUN_STDOUT and $RUN_STDERR and
+# ends with $RUN_STATUS. As with the real one, `run --build` starts nothing when
+# the image cannot be built.
 echo "stand-in: $PROJECT_DIR: docker $*" >&2
 case " $* " in
   *" build "* | *" --build "*)
@@ -12,6 +13,8 @@ esac
 case " $* " in
   *" run "*)
     echo 'stand-in: command started' >&2
+    printf %s "${RUN_STDOUT:-}"
+    printf %s "${RUN_STDERR:-}" >&2
     exit "${RUN_STATUS:-0}"
     ;;
 esac

@@ -5,6 +5,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{self, Command};
 
+const EMIT_ENV_NAME: &str = "EBPF_TRACKER_EMIT";
 const INTERACTIVE_PTY_ENV_NAME: &str = "EBPF_TRACKER_INTERACTIVE_PTY";
 const STATUS_FILE_ENV_NAME: &str = "EBPF_TRACKER_STATUS_FILE";
 
@@ -66,6 +67,12 @@ fn run_workload() -> i32 {
         command.args(&args[1..]);
         command
     };
+
+    // bpftrace prints its records on the stdout that this process inherits.
+    // Program output there could end up inside a record, or pass for one.
+    if env::var(EMIT_ENV_NAME).as_deref() == Ok("jsonl") {
+        command.stdout(std::io::stderr());
+    }
 
     // Keep the helper alive as bpftrace's root child. The workload and its
     // descendants are still covered by the fork-tracking probes. Do not expose
