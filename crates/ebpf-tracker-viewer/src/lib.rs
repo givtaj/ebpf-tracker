@@ -1,8 +1,10 @@
 use std::env;
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
+#[cfg(unix)]
+use std::sync::atomic::{AtomicI32, Ordering};
 
 const VIEWER_SCRIPT_FILE_NAME: &str = "live-trace-matrix.js";
 const DEMO_LIBRARY_DIR_NAME: &str = "demo-library";
@@ -96,6 +98,50 @@ pub fn build_node_command(args: &[String]) -> Result<Command, String> {
     let mut command = Command::new("node");
     command.arg(viewer_script).args(args);
     Ok(command)
+}
+
+/// The viewer's process ID once it runs. Before that, 0, or minus the first
+/// stop signal that arrived.
+#[cfg(unix)]
+static VIEWER: AtomicI32 = AtomicI32::new(0);
+
+#[cfg(unix)]
+extern "C" fn pass_on(signal: libc::c_int) {
+    if let Err(pid) = VIEWER.compare_exchange(0, -signal, Ordering::SeqCst, Ordering::SeqCst) {
+        if pid > 0 {
+            unsafe { libc::kill(pid, signal) };
+        }
+    }
+}
+
+/// Starts the viewer and passes SIGINT and SIGTERM sent to this process on to
+/// it. A script or a process supervisor signals this process alone, and the
+/// viewer would otherwise keep listening. The caller still waits for the
+/// viewer, which shuts down on either signal.
+pub fn spawn_viewer(command: &mut Command) -> io::Result<Child> {
+    // Handled before the viewer starts, so that no signal can end this
+    // process in between and leave the viewer behind.
+    #[cfg(unix)]
+    for signal in [libc::SIGINT, libc::SIGTERM] {
+        let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+        action.sa_sigaction = pass_on as *const () as libc::sighandler_t;
+        // Reads of the viewer's output go on after the signal.
+        action.sa_flags = libc::SA_RESTART;
+        if unsafe { libc::sigaction(signal, &action, std::ptr::null_mut()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    let viewer = command.spawn()?;
+    #[cfg(unix)]
+    {
+        let pid = viewer.id() as i32;
+        // A signal that came while the viewer started is passed on now.
+        let waiting = VIEWER.swap(pid, Ordering::SeqCst);
+        if waiting < 0 {
+            unsafe { libc::kill(pid, -waiting) };
+        }
+    }
+    Ok(viewer)
 }
 
 fn cache_root_candidates() -> Vec<PathBuf> {

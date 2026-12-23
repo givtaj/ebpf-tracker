@@ -23,6 +23,10 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 - 2026-03-25 | Task: Follow up with a `tetragon` attach backend implementation for long-running Kubernetes and AWS EKS targets | Owner: Codex | Status: deferred during focused alpha | Output: `docs/alpha-scope.md`
 - 2026-03-25 | Task: Evaluate and scope `aws-ecs` attach support for EC2 launch type after the EKS path is stable | Owner: Codex | Status: deferred during focused alpha | Output: `docs/alpha-scope.md`
 
+### Product Entry And CLI Ergonomics
+
+- 2026-12-23 | Task: Pass a SIGINT or SIGTERM sent to the CLI alone on to its viewer, so that a script or a process supervisor that stops the CLI does not leave the viewer listening | Owner: Claude | Status: draft pull request open | Output: `spawn_viewer` in `crates/ebpf-tracker-viewer/src/lib.rs`, `tests/viewer_signals.rs`, `docs/cli.md`, `CHANGELOG.md`
+
 ## Completed
 
 ### Alpha.7 release

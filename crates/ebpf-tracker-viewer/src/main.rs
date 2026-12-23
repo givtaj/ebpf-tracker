@@ -21,11 +21,11 @@ fn run() -> Result<i32, String> {
     }
 
     let mut command = ebpf_tracker_viewer::build_node_command(&args)?;
-    let mut child = command
+    command
         .stdin(Stdio::inherit())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let mut child = ebpf_tracker_viewer::spawn_viewer(&mut command)
         .map_err(|err| format!("failed to run viewer: {err}"))?;
 
     let stdout = child

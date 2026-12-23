@@ -11,6 +11,7 @@ This file tracks notable repo changes in progress on this branch.
 ### Fixed
 
 - The "Failed to start" link in the session overview no longer shows `&amp;` and similar in its tooltip.
+- A SIGINT or SIGTERM sent to the CLI alone now reaches the viewer it started (`replay`, `--dashboard` and `cargo viewer`), so a script or a process supervisor that stops the CLI no longer leaves the viewer listening.
 
 ## v0.2.0-alpha.7 - 2026-12-19
 

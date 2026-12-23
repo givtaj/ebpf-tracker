@@ -102,16 +102,13 @@ pub(crate) fn run_with_dashboard(
 }
 
 pub(crate) fn run_viewer_command(mut command: Command) -> Result<i32, String> {
-    let mut child = command
+    command
         .stdin(Stdio::inherit())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| {
-            format!(
-                "failed to start viewer via node (Node.js must be installed on the host): {err}"
-            )
-        })?;
+        .stderr(Stdio::piped());
+    let mut child = ebpf_tracker_viewer::spawn_viewer(&mut command).map_err(|err| {
+        format!("failed to start viewer via node (Node.js must be installed on the host): {err}")
+    })?;
 
     let stdout = child
         .stdout
