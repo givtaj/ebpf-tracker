@@ -293,7 +293,9 @@ visibility. See [`ebpf-tracker.toml.example`](../ebpf-tracker.toml.example).
 
 To open a saved trace, run `ebpf-tracker replay trace.jsonl`. Use the printed
 loopback URL if the browser does not open automatically. You can pause, step
-and restart. Press Ctrl-C in the terminal to stop the viewer.
+and restart. Press Ctrl-C in the terminal to stop the viewer. A script or a
+process supervisor can stop it with a SIGINT or SIGTERM to `ebpf-tracker` alone.
+The command then ends by that signal, which a shell shows as 130 or 143.
 
 In the source checkout, drag across the timeline to filter a time range,
 or use **Select range** with the keyboard. Select **Compare** to

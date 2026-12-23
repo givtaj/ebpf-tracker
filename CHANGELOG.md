@@ -19,6 +19,7 @@ This file tracks notable repo changes in progress on this branch.
 
 - The "Failed to start" link in the session overview no longer shows `&amp;` and similar in its tooltip.
 - Replaying a session `.log` no longer counts program output that starts with `{` as a skipped line, such as a line of pretty-printed application JSON. It now counts a line that is valid JSON and names a record type but is not a valid record, which it used to pass over, and it reads a record behind a prefix such as `app-1  | `, which it used to drop without a count.
+- A SIGINT or SIGTERM sent to the CLI alone now reaches the viewer it started (`replay`, `--dashboard` and `cargo viewer`), so a script or a process supervisor that stops the CLI no longer leaves the viewer listening. The CLI waits for the viewer to close and then ends by the same signal, as before. A second signal ends it at once. With `--dashboard`, the signal does not reach the `docker compose run` behind it, so nothing tells the traced program to stop.
 
 ## v0.2.0-alpha.7 - 2026-12-19
 
