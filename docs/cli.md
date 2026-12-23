@@ -3,7 +3,7 @@
 `ebpf-tracker` is an experimental alpha for trusted Rust and Node.js development
 workflows. The most mature behavior is local command-session tracing and
 replay. It is not a production agent, security sandbox, or full profiler.
-The `0.2.0-alpha.7` release targets the [Axum-on-Docker workflow](./alpha-scope.md).
+The `0.2.0-alpha.8` release targets the [Axum-on-Docker workflow](./alpha-scope.md).
 Use the matching runtime and replay CLI for file-open results and
 [missing-file debugging](../examples/axum-container/README.md). Older captures
 without outcomes remain unknown.
@@ -13,11 +13,12 @@ the host CLI documented here; it does not invoke Docker. The commands below
 describe the original managed-command tracing and replay workflows.
 Other commands remain experimental and outside the alpha feature-development scope.
 
-The alpha.7 runtime-package targets are native Linux amd64 and arm64.
-Prebuilt **host CLI** archives target Linux x86_64 and Intel macOS; the ARM64
-runtime `.deb` is not an ARM64 host CLI. Build the host CLI from source on
-other host architectures. See [alpha validation](./alpha-validation.md) for
-publication status and verification evidence.
+The alpha.8 runtime-package targets are native Linux amd64 and arm64.
+Prebuilt **host CLI** archives target Linux x86_64, Intel macOS and Apple
+Silicon macOS; the ARM64 runtime `.deb` is not a host CLI. Build the host CLI
+from source on other host architectures. See
+[alpha validation](./alpha-validation.md) for publication status and
+verification evidence.
 
 ## Requirements And Compatibility
 
@@ -63,18 +64,19 @@ and does not start the privileged tracing runtime.
 ## Install
 
 For a prebuilt host CLI, download the archive for your platform and
-`SHA256SUMS` from the [alpha.7 release](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.7).
+`SHA256SUMS` from the [alpha.8 release](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.8).
 
 | Host | Archive |
 | --- | --- |
-| Linux x86_64 | `ebpf-tracker-v0.2.0-alpha.7-x86_64-unknown-linux-gnu.tar.gz` |
-| Intel macOS | `ebpf-tracker-v0.2.0-alpha.7-x86_64-apple-darwin.tar.gz` |
+| Linux x86_64 | `ebpf-tracker-v0.2.0-alpha.8-x86_64-unknown-linux-gnu.tar.gz` |
+| Intel macOS | `ebpf-tracker-v0.2.0-alpha.8-x86_64-apple-darwin.tar.gz` |
+| Apple Silicon macOS | `ebpf-tracker-v0.2.0-alpha.8-aarch64-apple-darwin.tar.gz` |
 
 Compare the archive's SHA-256 digest with its entry in `SHA256SUMS` using
 `sha256sum <archive>` on Linux or `shasum -a 256 <archive>` on macOS. After
 the digest matches, extract with `tar -xzf <archive>`, enter the extracted
 directory, and run `./ebpf-tracker --version`. It should print
-`ebpf-tracker 0.2.0-alpha.7`. You can run `./ebpf-tracker replay --example`
+`ebpf-tracker 0.2.0-alpha.8`. You can run `./ebpf-tracker replay --example`
 there or place the executable in a directory on your PATH.
 
 To build from a reviewed local checkout:
@@ -96,7 +98,7 @@ Runtime assets are materialized under `~/.cache/ebpf-tracker` by default. Set
 
 ## Open your first trace
 
-With Node.js on the host and the alpha.7 CLI on your PATH, run:
+With Node.js on the host and the alpha.8 CLI on your PATH, run:
 
 ```bash
 ebpf-tracker replay --example
@@ -338,10 +340,9 @@ and restart. Press Ctrl-C in the terminal to stop the viewer. A script or a
 process supervisor can stop it with a SIGINT or SIGTERM to `ebpf-tracker` alone.
 The command then ends by that signal, which a shell shows as 130 or 143.
 
-In the source checkout, drag across the timeline to filter a time range,
-or use **Select range** with the keyboard. Select **Compare** to
-compare addresses and byte counts with another file. For a self-contained
-copy, [export an HTML report](../crates/ebpf-tracker-viewer/README.md#standalone-html-report).
+Drag across the timeline to filter a time range, or use **Select range** with
+the keyboard. Select **Compare** to compare addresses and byte counts with
+another file. For a self-contained copy, [export an HTML report](../crates/ebpf-tracker-viewer/README.md#standalone-html-report).
 
 To trace a trusted project and open the loopback-bound dashboard:
 

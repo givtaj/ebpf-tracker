@@ -25,6 +25,10 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ## Completed
 
+### Alpha.8 release
+
+- 2026-12-23 | Task: Prepare alpha.8 | Owner: Claude | Status: release preparation. The version, the changelog, the release notes, the guides and the site's links name alpha.8, and the pages that list the downloads name the Apple Silicon archive; the tag waits for the user | Output: `CHANGELOG.md`, `.github/release-notes.md`, `RELEASE.md`, `README.md`, `docs/`, `examples/axum-container/README.md`, `site/index.html`, `crates/ebpf-tracker-viewer/tests/site-explorer.test.cjs`, `Cargo.toml`, `Cargo.lock`
+
 ### Alpha.7 release
 
 - 2026-12-19 | Task: Prepare alpha.7 | Owner: Claude | Status: released. #7, #18, #19 and #20 are merged; the tag `v0.2.0-alpha.7` on `9c127bb` published the prerelease at 17:46 UTC after every release job passed, and the fresh download checks passed the same day | Output: v0.2.0-alpha.7, PR #20 and `docs/alpha-validation.md`

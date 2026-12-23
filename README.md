@@ -5,14 +5,14 @@
 Find out which file a containerized Rust API tried to open and what Linux returned.
 The Axum-on-Docker alpha records selected system calls from one API process tree
 during a development or CI session. Save the trace as JSON Lines and inspect it
-locally after the container stops. [Download alpha.7](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.7)
+locally after the container stops. [Download alpha.8](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.8)
 
 ## Try a missing-file investigation
 
-With the alpha.7 host CLI on your PATH and Node.js installed, run this from
+With the alpha.8 host CLI on your PATH and Node.js installed, run this from
 any directory. The binary includes the viewer and a synthetic trace, so you
 can explore the example offline without a checkout, Docker or tracing privileges.
-[Install the host CLI](https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.7/docs/cli.md#install)
+[Install the host CLI](https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.8/docs/cli.md#install)
 
 ```sh
 ebpf-tracker replay --example
@@ -49,7 +49,7 @@ node crates/ebpf-tracker-viewer/assets/live-trace-matrix.js \
 
 | What do you want to do? | What you need | Start here |
 | --- | --- | --- |
-| Inspect a saved capture | Host CLI and Node.js. Alpha.6 has CLI archives for Linux x86_64 and Intel macOS. On Apple Silicon you can use the Node.js command above or build the CLI from source. | [Replay controls](./docs/cli.md#dashboard-demo-and-replay) |
+| Inspect a saved capture | Host CLI and Node.js. Alpha.8 has CLI archives for Linux x86_64, Intel macOS and Apple Silicon macOS. On other hosts you can use the Node.js command above or build the CLI from source. | [Replay controls](./docs/cli.md#dashboard-demo-and-replay) |
 | Compare two saved sessions from a disposable API | An isolated native Linux x86_64 host with privileged Docker and host PID access for collection. Python 3 and Node.js for offline inspection. | [Record and replay the catalog example](./examples/axum-catalog/README.md) |
 | Reproduce the failed open with a real collector | An isolated, trusted Docker host with Linux kernel tracing, privileged containers and host PID access. The fixture runs its own Axum API and PostgreSQL. | [Run the Axum example](./examples/axum-container/README.md) |
 | Trace your own Axum API | Debian 12 Bookworm app image, existing non-root app user and the same isolated Docker setup. Choose the runtime package for native Linux amd64 or arm64. | [Install the agent and collect a trace](./docs/in-container.md) |
