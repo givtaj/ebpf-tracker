@@ -83,6 +83,23 @@ test("mixed logs ignore application chatter but report a truncated trace record"
   assert.deepEqual(parseCapture(text, null, "capture.jsonl"), { records: [before, after], skipped: 4, firstSkippedLine: 1 });
 });
 
+test("a .log passes over program output that starts with { but is not JSON", () => {
+  const open = syscall("open_at", 3, { file: "/data/input.txt" });
+  const text = ["{", '  "level": "info"', "}", "{ ready: true }", JSON.stringify(open)].join("\n");
+  assert.deepEqual(parseCapture(text, null, "capture.log"), { records: [open], skipped: 0, firstSkippedLine: null });
+});
+
+test("a .log counts valid JSON that names a record type but is not a valid record", () => {
+  const text = ['{"type":"syscall","pid":7}', '{"type":"aggregate","metric":"lost_events","value":-1}'].join("\n");
+  assert.deepEqual(parseCapture(text, null, "capture.log"), { records: [], skipped: 2, firstSkippedLine: 1 });
+});
+
+test("a .log reads a record behind a prefix such as a Compose service name", () => {
+  const open = syscall("open_at", 3, { file: "/data/input.txt" });
+  const text = ['app-1  | {"level":"info"}', `app-1  | ${JSON.stringify(open)}`].join("\n");
+  assert.deepEqual(parseCapture(text, null, "capture.log"), { records: [open], skipped: 0, firstSkippedLine: null });
+});
+
 test("all bundled fixtures keep every syscall, including legacy unknowns", () => {
   const directory = path.join(__dirname, "../demo-library");
   for (const name of readdirSync(directory).filter(name => name.endsWith(".jsonl"))) {

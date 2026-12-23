@@ -11,6 +11,7 @@ This file tracks notable repo changes in progress on this branch.
 ### Fixed
 
 - The "Failed to start" link in the session overview no longer shows `&amp;` and similar in its tooltip.
+- Replaying a session `.log` no longer counts program output that starts with `{` as a skipped line, such as a line of pretty-printed application JSON. It now counts a line that is valid JSON and names a record type but is not a valid record, which it used to pass over, and it reads a record behind a prefix such as `app-1  | `, which it used to drop without a count.
 
 ## v0.2.0-alpha.7 - 2026-12-19
 
