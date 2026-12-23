@@ -1186,11 +1186,10 @@ fn append_log_bytes(log_file: &Arc<Mutex<File>>, bytes: &[u8]) -> io::Result<()>
 }
 
 fn append_stream_record(log_file: &Arc<Mutex<File>>, record: &StreamRecord) -> io::Result<()> {
-    let serialized =
+    let mut line =
         serde_json::to_string(record).map_err(|err| io::Error::other(err.to_string()))?;
-    append_log_bytes(log_file, serialized.as_bytes())?;
-    append_log_bytes(log_file, b"\n")?;
-    Ok(())
+    line.push('\n');
+    append_log_bytes(log_file, line.as_bytes())
 }
 
 fn trim_line_endings(bytes: &[u8]) -> &[u8] {
@@ -2058,12 +2057,13 @@ pub fn main_entry() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        available_examples, build_demo_args_for_dashboard, build_generated_probe,
-        build_runtime_override, build_tracker_args_for_dashboard, ensure_embedded_demo_workspace,
-        load_config, load_demo_manifest, parse_args, repo_root_from, resolve_example_dir,
-        should_report_runtime_resolution, stream_record_for_bytes, CliArgs, DashboardOptions,
-        EmitMode, IntelligenceOptions, MonitorArgs, ParseOutcome, ResolvedRunPlan, RuntimeConfig,
-        TransportMode, DEFAULT_DASHBOARD_PORT,
+        append_log_bytes, append_stream_record, available_examples, build_demo_args_for_dashboard,
+        build_generated_probe, build_runtime_override, build_tracker_args_for_dashboard,
+        ensure_embedded_demo_workspace, load_config, load_demo_manifest, parse_args,
+        repo_root_from, resolve_example_dir, should_report_runtime_resolution,
+        stream_record_for_bytes, CliArgs, DashboardOptions, EmitMode, IntelligenceOptions,
+        MonitorArgs, ParseOutcome, ResolvedRunPlan, RuntimeConfig, TransportMode,
+        DEFAULT_DASHBOARD_PORT,
     };
     use crate::attach::{AttachBackend, AttachPlatform};
     use crate::dashboard::parse_dashboard_url;
@@ -2071,6 +2071,8 @@ mod tests {
     use ebpf_tracker_events::StreamRecord;
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+    use std::thread;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -2729,6 +2731,31 @@ mod tests {
         assert!(postcard_node_dir.join("ebpf-tracker.toml").is_file());
 
         let _ = fs::remove_dir_all(cache_root);
+    }
+
+    #[test]
+    fn program_output_never_splits_a_logged_record() {
+        let path = unique_temp_dir("ebpf-tracker-session-log");
+        let log = Arc::new(Mutex::new(
+            fs::File::create(&path).expect("log should be created"),
+        ));
+        let record = stream_record_for_bytes(b"@openat: 1\n", TransportMode::Bpftrace)
+            .expect("metric should parse");
+        let program_log = Arc::clone(&log);
+        let program = thread::spawn(move || {
+            for _ in 0..20_000 {
+                append_log_bytes(&program_log, b"text\n").expect("text should be logged");
+            }
+        });
+        for _ in 0..20_000 {
+            append_stream_record(&log, &record).expect("record should be logged");
+        }
+        program.join().expect("all text should be logged");
+
+        let log = fs::read_to_string(&path).expect("log should be readable");
+        let whole = |line: &&str| *line == "text" || line.starts_with('{') && line.ends_with('}');
+        assert_eq!(log.lines().filter(whole).count(), 40_000);
+        let _ = fs::remove_file(path);
     }
 
     #[test]

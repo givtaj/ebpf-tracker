@@ -190,10 +190,6 @@ function ensureViewerCommand(command) {
     return [finalCommand[0], ...ensureTrackerArgsJsonl(finalCommand.slice(1))];
   }
 
-  if (finalCommand[0] === "demo") {
-    return [resolveTrackerBinary(), ...ensureTrackerArgsJsonl(finalCommand)];
-  }
-
   return [resolveTrackerBinary(), ...ensureTrackerArgsJsonl(finalCommand)];
 }
 

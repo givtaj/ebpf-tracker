@@ -100,6 +100,16 @@ fn what_the_command_prints_is_not_read_as_a_trace_record() {
     assert!(String::from_utf8_lossy(&output.stderr).contains(printed));
 }
 
+/// `perf trace` prints its records there, unlike bpftrace.
+#[test]
+fn perf_records_are_read_from_stderr() {
+    let trace = "991.447 ( 0.021 ms): app/7 write(fd: 1, buf: 0xffff8f6f, count: 85) = 85\n";
+    let args = ["--transport", "perf", "--emit", "jsonl", "/bin/true"];
+    let output = tracker(&args, &[("RUN_STDERR", trace)]);
+    let records = String::from_utf8_lossy(&output.stdout);
+    assert!(records.contains(r#""bytes":85"#), "{output:?}");
+}
+
 #[test]
 fn build_output_stays_out_of_the_session_log() {
     // A folder of its own: two logs started in the same second share a name.

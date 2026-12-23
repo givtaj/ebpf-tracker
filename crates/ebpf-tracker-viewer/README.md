@@ -144,8 +144,8 @@ ebpf-tracker demo session-io-demo
 
 If `ebpf-tracker` is not on `PATH`, clone-local mode falls back to
 `./target/debug/ebpf-tracker`. The launcher adds `--log-enable --emit jsonl` as
-the tracker's first options and runs the rest exactly as you give it. The viewer
-cannot read raw output, so do not add `--emit raw`.
+the tracker's first options and runs what follows `--` exactly as you give it.
+The viewer cannot read raw output, so do not add `--emit raw`.
 
 Live mode therefore inherits the root CLI's privileged-container, host-PID, and
 read-write-mount security boundary. Use it only for trusted code on an isolated
