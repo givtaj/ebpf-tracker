@@ -650,6 +650,7 @@ fn parse_args(args: Vec<String>) -> Result<ParseOutcome, String> {
                 dashboard.port = parse_dashboard_port(value)?;
                 index += 1;
             }
+            _ if arg.starts_with('-') => return Err(format!("unknown flag: {arg}")),
             _ => break,
         }
     }
@@ -2091,6 +2092,25 @@ mod tests {
                 Some("--version")
             );
         }
+    }
+
+    #[test]
+    fn unknown_flag_is_an_error_only_before_the_command() {
+        let command = |args: &str| match parse_args(args.split(' ').map(String::from).collect()) {
+            Ok(ParseOutcome::Run(cli_args)) => Ok(cli_args.command.join(" ")),
+            Ok(_) => panic!("{args} should run a command"),
+            Err(error) => Err(error),
+        };
+
+        assert_eq!(
+            command("--emitt jsonl cargo test"),
+            Err("unknown flag: --emitt".to_string())
+        );
+        assert_eq!(
+            command("cargo test --emitt"),
+            Ok("cargo test --emitt".to_string())
+        );
+        assert_eq!(command("-- -tool --emitt"), Ok("-tool --emitt".to_string()));
     }
 
     #[test]

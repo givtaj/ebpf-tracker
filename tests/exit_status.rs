@@ -38,8 +38,9 @@ fn the_traced_command_keeps_its_exit_status() {
 
 #[test]
 fn wrong_usage_and_configuration_exit_125() {
-    let cases: [&[&str]; 5] = [
+    let cases: [&[&str]; 6] = [
         &[],
+        &["--emitt", "jsonl", "/bin/true"],
         &["--emit", "xml", "/bin/true"],
         &["--config", "missing.toml", "/bin/true"],
         &["demo", "missing-example"],

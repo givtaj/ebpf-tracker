@@ -160,6 +160,9 @@ ebpf-tracker --transport perf --emit jsonl cargo run
 ebpf-tracker --runtime node /bin/sh -lc "npm run dev"
 ```
 
+Options for `ebpf-tracker` go before the command, and an unknown one is an
+error. If the command's own name begins with a dash, put `--` before it.
+
 Without installing from a checkout:
 
 ```bash
@@ -199,9 +202,9 @@ tracker failed. `docker run`, `env` and `timeout` use 125 the same way.
 
 | Status | Meaning |
 | --- | --- |
-| 125 | The tracker failed: wrong usage or configuration, Docker missing or not running, an image that cannot be built, or a bpftrace error. The reason is on `stderr`. Your command did not start, or its result is unknown. |
+| 125 | The tracker failed: an unknown option or other wrong usage, wrong configuration, Docker missing or not running, an image that cannot be built, or a bpftrace error. The reason is on `stderr`. Your command did not start, or its result is unknown. |
 | 126 | Your command was found in the container but cannot run. |
-| 127 | Your command was not found in the container. An unknown `ebpf-tracker` option is taken for the command, so it ends here too. |
+| 127 | Your command was not found in the container. |
 | 128 + *n* | Signal *n* ended your command, for example 137 for `SIGKILL`. |
 | Any other | Your command's own exit status. |
 
