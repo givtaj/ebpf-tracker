@@ -13,6 +13,7 @@ This file tracks notable repo changes in progress on this branch.
 ### Removed
 
 - Removed the viewer's unused `forward` and `set_step_size` replay controls and its unused `branding` state, which `/snapshot` no longer reports.
+- Removed the unused image `docs/images/failed-file-opens.png`, a picture of the old dashboard. No page has shown it since alpha.7.
 
 ### Fixed
 
