@@ -16,14 +16,16 @@ const SIGTERM: i32 = 15;
 
 // Stand-ins for Node. Each one names the process that a test must clean up.
 
-/// Ends with status 0 on a stop signal, as the viewer does.
-const CLOSES: &str = r#"trap 'exit 0' INT TERM
+/// Ends with status 0 on a stop signal, as the viewer does. It takes a moment, so
+/// that a CLI that does not wait for it ends first.
+const CLOSES: &str = r#"trap 'sleep 0.3; exit 0' INT TERM
 echo "stand-in viewer $$" >&2
 while :; do sleep 0.05; done"#;
 
 /// Is paused and goes on before it names itself, then closes in the same way.
-const CLOSES_AFTER_A_PAUSE: &str = r#"trap 'exit 0' INT TERM
-(sleep 0.3; kill -CONT $$) & kill -STOP $$
+/// The loop also ends a pause that starts late, on a slow machine.
+const CLOSES_AFTER_A_PAUSE: &str = r#"trap 'sleep 0.3; exit 0' INT TERM
+(while sleep 0.3; do kill -CONT $$ || exit; done) 2>/dev/null & kill -STOP $$
 echo "stand-in viewer $$" >&2
 while :; do sleep 0.05; done"#;
 
