@@ -122,8 +122,7 @@ pub(crate) fn run_viewer_command(mut command: Command) -> Result<i32, String> {
     let out_handle = thread::spawn(move || forward_dashboard_stdout(stdout));
     let err_handle = thread::spawn(move || forward_dashboard_stderr(stderr));
 
-    let status = child
-        .wait()
+    let status = ebpf_tracker_viewer::wait_for_viewer(&mut child)
         .map_err(|err| format!("failed waiting for dashboard viewer: {err}"))?;
 
     let out_result = out_handle

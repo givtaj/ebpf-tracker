@@ -40,8 +40,7 @@ fn run() -> Result<i32, String> {
     let out_handle = thread::spawn(move || forward_stdout(stdout));
     let err_handle = thread::spawn(move || forward_stderr(stderr));
 
-    let status = child
-        .wait()
+    let status = ebpf_tracker_viewer::wait_for_viewer(&mut child)
         .map_err(|err| format!("failed waiting for viewer: {err}"))?;
 
     let out_result = out_handle

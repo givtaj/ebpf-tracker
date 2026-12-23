@@ -1,18 +1,35 @@
 //! A script or a process supervisor stops the CLI alone, not its process
-//! group. The viewer the CLI started must not keep listening after that.
+//! group. The viewer must close, and the CLI must end by the same signal.
 #![cfg(unix)]
 
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::ExitStatusExt;
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// Stands in for Node: it reports its process ID and waits to be stopped.
-const STAND_IN_NODE: &str = "#!/bin/sh\necho \"stand-in viewer $$\" >&2\nexec sleep 30\n";
+const SIGINT: i32 = 2;
+const SIGKILL: i32 = 9;
+const SIGTERM: i32 = 15;
 
-fn kill(signal: &str, pid: &str) -> bool {
+// Stand-ins for Node. Each one names the process that a test must clean up.
+
+/// Ends with status 0 on a stop signal, as the viewer does.
+const CLOSES: &str = r#"trap 'exit 0' INT TERM
+echo "stand-in viewer $$" >&2
+while :; do sleep 0.05; done"#;
+
+const IGNORES_SIGNALS: &str = r#"trap '' INT TERM
+echo "stand-in viewer $$" >&2
+exec sleep 30"#;
+
+/// Ends by itself and leaves a process behind that holds its output pipes.
+const LEAVES_PIPES_OPEN: &str = r#"sleep 30 &
+echo "stand-in viewer $!" >&2"#;
+
+fn kill(signal: i32, pid: &str) -> bool {
     Command::new("kill")
         .args([&format!("-{signal}"), pid])
         .stderr(Stdio::null())
@@ -21,18 +38,30 @@ fn kill(signal: &str, pid: &str) -> bool {
         .success()
 }
 
-fn stopping_the_cli_stops_the_viewer(signal: &str) {
+/// Asks every 100 ms, for 10 s.
+fn wait_for<T>(mut ask: impl FnMut() -> Option<T>) -> Option<T> {
+    (0..100).find_map(|_| {
+        thread::sleep(Duration::from_millis(100));
+        ask()
+    })
+}
+
+/// Starts the CLI from a shell that first runs `setup`, sends it `signal` and
+/// requires that it ends by that signal.
+fn stop_the_cli(setup: &str, viewer: &str, signal: i32) {
     let bin = std::env::temp_dir().join(format!(
-        "ebpf-tracker-signals-{}-{signal}",
-        std::process::id()
+        "ebpf-tracker-signals-{}-{}",
+        std::process::id(),
+        thread::current().name().unwrap()
     ));
     fs::create_dir_all(&bin).unwrap();
     let node = bin.join("node");
-    fs::write(&node, STAND_IN_NODE).unwrap();
+    fs::write(&node, format!("#!/bin/sh\n{viewer}\n")).unwrap();
     fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let mut cli = Command::new(env!("CARGO_BIN_EXE_ebpf-tracker"))
-        .args(["replay", "--example"])
+    let mut cli = Command::new("/bin/sh")
+        .args(["-c", &format!("{setup}\nexec \"$0\" \"$@\"")])
+        .args([env!("CARGO_BIN_EXE_ebpf-tracker"), "replay", "--example"])
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -41,51 +70,63 @@ fn stopping_the_cli_stops_the_viewer(signal: &str) {
         .expect("the CLI starts");
     // Kept open until the end, so that the CLI can still write to it.
     let mut stderr = BufReader::new(cli.stderr.take().unwrap()).lines();
-    let viewer = stderr
+    let viewer_pid = stderr
         .by_ref()
         .map_while(Result::ok)
         .find_map(|line| line.strip_prefix("stand-in viewer ").map(str::to_owned))
         .expect("the CLI starts the viewer");
 
-    assert!(kill(signal, &cli.id().to_string()));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let cli_ended = loop {
-        if cli.try_wait().unwrap().is_some() {
-            break true;
+    let cli_pid = cli.id().to_string();
+    assert!(kill(signal, &cli_pid));
+    let status = wait_for(|| {
+        let status = cli.try_wait().unwrap();
+        if status.is_none() && viewer == IGNORES_SIGNALS {
+            kill(signal, &cli_pid);
         }
-        if Instant::now() > deadline {
-            break false;
-        }
-        thread::sleep(Duration::from_millis(10));
-    };
-    let viewer_running = kill("0", &viewer);
+        status
+    });
+    let closes = viewer == CLOSES;
+    let closed = closes && wait_for(|| (!kill(0, &viewer_pid)).then_some(())).is_some();
 
     // Clean up before asserting, so that a failure leaves nothing running.
-    if viewer_running {
-        kill("KILL", &viewer);
+    if !closed {
+        kill(SIGKILL, &viewer_pid);
     }
-    if !cli_ended {
-        let _ = cli.kill();
-        let _ = cli.wait();
-    }
+    let _ = cli.kill();
+    let _ = cli.wait();
     let _ = fs::remove_dir_all(&bin);
 
-    assert!(
-        cli_ended,
-        "the CLI was still running 10 s after SIG{signal}"
+    assert_eq!(
+        status.and_then(|status| status.signal()),
+        Some(signal),
+        "how the CLI ended within 10 s of signal {signal}: {status:?}"
     );
-    assert!(
-        !viewer_running,
-        "the viewer kept running after SIG{signal} stopped the CLI"
-    );
+    assert_eq!(closed, closes, "signal {signal} left the viewer running");
 }
 
 #[test]
-fn sigint_to_the_cli_stops_the_viewer() {
-    stopping_the_cli_stops_the_viewer("INT");
+fn sigint_closes_the_viewer_and_ends_the_cli() {
+    stop_the_cli("", CLOSES, SIGINT);
 }
 
 #[test]
-fn sigterm_to_the_cli_stops_the_viewer() {
-    stopping_the_cli_stops_the_viewer("TERM");
+fn sigterm_closes_the_viewer_and_ends_the_cli() {
+    stop_the_cli("", CLOSES, SIGTERM);
+}
+
+/// A script starts a background command with SIGINT ignored.
+#[test]
+fn sigint_ends_a_cli_that_was_started_with_sigint_ignored() {
+    stop_the_cli("trap '' INT", CLOSES, SIGINT);
+}
+
+#[test]
+fn a_later_signal_ends_the_cli_when_the_viewer_is_stuck() {
+    stop_the_cli("", IGNORES_SIGNALS, SIGINT);
+    stop_the_cli("", IGNORES_SIGNALS, SIGTERM);
+}
+
+#[test]
+fn a_signal_ends_the_cli_when_only_the_output_pipes_are_left() {
+    stop_the_cli("", LEAVES_PIPES_OPEN, SIGTERM);
 }

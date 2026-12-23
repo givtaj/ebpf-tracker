@@ -2,9 +2,9 @@ use std::env;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, ExitStatus};
 #[cfg(unix)]
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const VIEWER_SCRIPT_FILE_NAME: &str = "live-trace-matrix.js";
 const DEMO_LIBRARY_DIR_NAME: &str = "demo-library";
@@ -100,48 +100,110 @@ pub fn build_node_command(args: &[String]) -> Result<Command, String> {
     Ok(command)
 }
 
-/// The viewer's process ID once it runs. Before that, 0, or minus the first
-/// stop signal that arrived.
 #[cfg(unix)]
-static VIEWER: AtomicI32 = AtomicI32::new(0);
+const STOP_SIGNALS: [libc::c_int; 2] = [libc::SIGINT, libc::SIGTERM];
+
+/// The one viewer that this process starts. The low half is its process ID, 0
+/// until it is known. Above that is one bit for each stop signal that came,
+/// and `ENDED`.
+#[cfg(unix)]
+static VIEWER: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(unix)]
-extern "C" fn pass_on(signal: libc::c_int) {
-    if let Err(pid) = VIEWER.compare_exchange(0, -signal, Ordering::SeqCst, Ordering::SeqCst) {
-        if pid > 0 {
-            unsafe { libc::kill(pid, signal) };
+const ENDED: u64 = 1 << 32;
+
+#[cfg(unix)]
+fn bit(signal: libc::c_int) -> u64 {
+    1 << (32 + signal)
+}
+
+/// Passes the first stop signal on to the viewer. A later one, or one that
+/// comes after the viewer has ended, ends this process.
+#[cfg(unix)]
+extern "C" fn on_stop_signal(signal: libc::c_int) {
+    let before = VIEWER.fetch_or(bit(signal), Ordering::SeqCst);
+    if before & ENDED == 0 {
+        let pid = before as libc::pid_t;
+        if pid == 0 {
+            return; // `spawn_viewer` passes it on.
+        }
+        // Also for a later signal, which can overtake the first one here.
+        unsafe { libc::kill(pid, signal) };
+        if before == pid as u64 {
+            return;
+        }
+    }
+    // The signal is blocked in its own handler, so it acts on return.
+    unsafe {
+        libc::signal(signal, libc::SIG_DFL);
+        libc::raise(signal);
+    }
+}
+
+/// Gives the stop signals their default action again. If one came before, this
+/// process ends by it here, so that a shell or a script sees an interruption.
+#[cfg(unix)]
+fn viewer_ended() {
+    let before = VIEWER.fetch_or(ENDED, Ordering::SeqCst);
+    for signal in STOP_SIGNALS {
+        unsafe { libc::signal(signal, libc::SIG_DFL) };
+        if before & bit(signal) != 0 {
+            unsafe { libc::raise(signal) };
         }
     }
 }
 
-/// Starts the viewer and passes SIGINT and SIGTERM sent to this process on to
+/// Starts the viewer and passes a SIGINT or SIGTERM sent to this process on to
 /// it. A script or a process supervisor signals this process alone, and the
-/// viewer would otherwise keep listening. The caller still waits for the
-/// viewer, which shuts down on either signal.
+/// viewer would otherwise keep listening. The caller then waits with
+/// `wait_for_viewer`.
 pub fn spawn_viewer(command: &mut Command) -> io::Result<Child> {
     // Handled before the viewer starts, so that no signal can end this
     // process in between and leave the viewer behind.
     #[cfg(unix)]
-    for signal in [libc::SIGINT, libc::SIGTERM] {
+    for signal in STOP_SIGNALS {
         let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
-        action.sa_sigaction = pass_on as *const () as libc::sighandler_t;
+        action.sa_sigaction = on_stop_signal as *const () as libc::sighandler_t;
         // Reads of the viewer's output go on after the signal.
         action.sa_flags = libc::SA_RESTART;
         if unsafe { libc::sigaction(signal, &action, std::ptr::null_mut()) } != 0 {
             return Err(io::Error::last_os_error());
         }
     }
-    let viewer = command.spawn()?;
+    let viewer = command.spawn();
+    #[cfg(unix)]
+    match &viewer {
+        Ok(viewer) => {
+            let before = VIEWER.fetch_or(viewer.id().into(), Ordering::SeqCst);
+            // Signals that came while the viewer started are passed on now.
+            for signal in STOP_SIGNALS {
+                if before & bit(signal) != 0 {
+                    unsafe { libc::kill(viewer.id() as libc::pid_t, signal) };
+                }
+            }
+        }
+        Err(_) => viewer_ended(),
+    }
+    viewer
+}
+
+/// Waits for the viewer that `spawn_viewer` started. If a SIGINT or SIGTERM was
+/// passed on to it, this process then ends by that signal and this function
+/// does not return.
+pub fn wait_for_viewer(viewer: &mut Child) -> io::Result<ExitStatus> {
     #[cfg(unix)]
     {
-        let pid = viewer.id() as i32;
-        // A signal that came while the viewer started is passed on now.
-        let waiting = VIEWER.swap(pid, Ordering::SeqCst);
-        if waiting < 0 {
-            unsafe { libc::kill(pid, -waiting) };
-        }
+        // `WNOWAIT` keeps the process ID the viewer's own until no handler can
+        // signal it any more: `wait` below, which frees it, is only reached if
+        // no stop signal came before `ENDED` was set.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let options = libc::WEXITED | libc::WNOWAIT;
+        while unsafe { libc::waitid(libc::P_PID, viewer.id(), &mut info, options) } == -1
+            && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
+        {}
+        viewer_ended();
     }
-    Ok(viewer)
+    viewer.wait()
 }
 
 fn cache_root_candidates() -> Vec<PathBuf> {

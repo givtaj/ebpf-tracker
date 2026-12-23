@@ -23,10 +23,6 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 - 2026-03-25 | Task: Follow up with a `tetragon` attach backend implementation for long-running Kubernetes and AWS EKS targets | Owner: Codex | Status: deferred during focused alpha | Output: `docs/alpha-scope.md`
 - 2026-03-25 | Task: Evaluate and scope `aws-ecs` attach support for EC2 launch type after the EKS path is stable | Owner: Codex | Status: deferred during focused alpha | Output: `docs/alpha-scope.md`
 
-### Product Entry And CLI Ergonomics
-
-- 2026-12-23 | Task: Pass a SIGINT or SIGTERM sent to the CLI alone on to its viewer, so that a script or a process supervisor that stops the CLI does not leave the viewer listening | Owner: Claude | Status: draft pull request open | Output: `spawn_viewer` in `crates/ebpf-tracker-viewer/src/lib.rs`, `tests/viewer_signals.rs`, `docs/cli.md`, `CHANGELOG.md`
-
 ## Completed
 
 ### Alpha.7 release
@@ -202,6 +198,7 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ### Product Entry And CLI Ergonomics
 
+- 2026-12-23 | Task: Pass a SIGINT or SIGTERM sent to the CLI alone on to its viewer, so that a script or a process supervisor that stops the CLI does not leave the viewer listening, and end the CLI by the same signal | Owner: Claude | Status: completed | Output: `spawn_viewer` and `wait_for_viewer` in `crates/ebpf-tracker-viewer/src/lib.rs`, `tests/viewer_signals.rs`, `docs/cli.md`, `CHANGELOG.md`
 - 2026-10-04 | Task: Run Rust workload tracing R&D with `rusta-pitest` and tighten the Rust Docker runtime cache/docs based on the findings | Owner: Codex | Status: completed | Verification: `cargo test --locked` passed locally after adding persisted Cargo-home cache coverage | Output: `docker-compose.bpftrace.yml`, `src/runtime.rs`, `src/compose.rs`, `docs/cli.md`, `README.md`, `CHANGELOG.md`
 - 2026-08-15 | Task: Add a terminal-first droplet monitor for host metrics and eBPF health | Owner: Codex | Status: completed | Verification: installed the approved `pkg-config` and `libssl-dev` build prerequisites; `cargo test --all --locked` passed 120 tests; `cargo monitor --once --no-clear` rendered successfully | Output: `src/monitor.rs`, `src/lib.rs`, `.cargo/config.toml`, `docs/cli.md`, `docs/host-monitoring.md`, `docs/droplet-host-ebpf-plan.md`, `README.md`, `CHANGELOG.md`, `TASKLOG.md`
 - 2026-04-05 | Task: Harden customer UX E2E prereq handling with `SKIP` semantics, strict-prereq mode, and external analyze-endpoint support, then align CI/release fallback behavior with host capabilities | Owner: Codex | Status: completed | Output: `scripts/customer-cli-e2e.sh`, `scripts/customer-viewer-e2e.sh`, `scripts/customer-data-e2e.sh`, `scripts/customer-ux-check.sh`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `scripts/release-check.sh`, `RELEASE.md`
