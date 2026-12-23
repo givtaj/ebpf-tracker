@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
 const fs = require("node:fs");
+const http = require("node:http");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
@@ -81,6 +82,10 @@ test("CLI replay distinguishes same-path replacements and repeats partial-file w
   replace("first");
   const first = await replay();
   assert.equal(first.snapshot.recentOpenFailures[0].file, "/data/first");
+  const [otherName] = await once(
+    http.get(first.url + "/snapshot", { headers: { host: "other.example" } }), "response");
+  assert.equal(otherName.statusCode, 403);
+  otherName.resume();
   replace("later"); // Same byte count and modification time, different event.
   const second = await replay();
   assert.notEqual(second.url, first.url);
