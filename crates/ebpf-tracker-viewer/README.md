@@ -66,9 +66,10 @@ for CLI tools. Its recent lists are separate from the full event browser.
   original file, counting from 1 and including blank lines. Replay prints the
   same count in the terminal and keeps the readable records on either side.
   In a session `.log`, which mixes program output with trace records, the
-  reader passes over program output and application JSON. It counts only a
-  line that starts with `{` but is not valid JSON, such as a cut-off record.
-  Missing health metrics remain unknown.
+  reader passes over program output and application JSON, and reads a record
+  behind a prefix such as `app-1  | `. It counts only a line that names a
+  record type, as in `"type":"syscall"`, but is not a valid record, such as
+  a cut-off record. Missing health metrics remain unknown.
 - **Timeline** starts with a closer view of the activity when the end of the
   session is quiet. The strip below the lanes shows the full session, with
   the visible range outlined. Switch between **Full session** and **Fit

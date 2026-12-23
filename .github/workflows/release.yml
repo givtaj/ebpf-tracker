@@ -83,6 +83,8 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - runner: macos-15-intel
             target: x86_64-apple-darwin
+          - runner: macos-15
+            target: aarch64-apple-darwin
 
     steps:
       - name: Checkout
@@ -294,7 +296,7 @@ jobs:
             (cd dist && sha256sum "${public_name}") >> dist/SHA256SUMS
           done
           packages=(dist/ebpf-tracker-runtime_*.deb)
-          [[ "${#packages[@]}" -eq 2 && "$(wc -l < dist/SHA256SUMS)" -eq 4 ]]
+          [[ "${#packages[@]}" -eq 2 && "$(wc -l < dist/SHA256SUMS)" -eq 5 ]]
           (cd dist && sha256sum --check --strict SHA256SUMS)
 
       - name: Verify installed Linux archive outside the checkout

@@ -1313,15 +1313,19 @@ function isNoiseBasename(file) {
 // Shared by the browser, offline reports and Node tests. Preserve record order:
 // a write can follow a connect within the very same millisecond.
 // A session .log mixes program output, and maybe application JSON, with the
-// records. There only a line that starts with "{" but is not JSON is skipped.
+// records, and a record may follow a prefix such as "app-1  | ". There a line
+// is read from its first "{" only if it names a record type, and it is
+// skipped only if it is then not a valid record, such as a cut-off record.
 function parseCapture(text, focusComm, fileName = "") {
   const mixedLog = /\.log$/i.test(fileName);
+  const namesRecordType = /"type"\s*:\s*"(?:session|syscall|aggregate)"/;
   const records = [];
   let skipped = 0;
   let firstSkippedLine = null;
   for (const [index, line] of text.split(/\r?\n/).entries()) {
-    const trimmed = line.trim(); // Also drops a leading UTF-8 byte-order mark.
-    if (!trimmed || (mixedLog && !trimmed.startsWith("{"))) continue;
+    let trimmed = line.trim(); // Also drops a leading UTF-8 byte-order mark.
+    if (!trimmed || (mixedLog && !namesRecordType.test(trimmed))) continue;
+    if (mixedLog) trimmed = trimmed.slice(Math.max(0, trimmed.indexOf("{")));
     let record;
     try {
       record = JSON.parse(trimmed);
@@ -1329,7 +1333,6 @@ function parseCapture(text, focusComm, fileName = "") {
       // Counted below. Later records in the file are still read.
     }
     if (!isTraceRecord(record)) {
-      if (mixedLog && record !== undefined) continue; // Application JSON.
       skipped++;
       firstSkippedLine ??= index + 1; // Counts from 1, including blank lines.
       continue;

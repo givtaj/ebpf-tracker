@@ -4,6 +4,12 @@ This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
 
+### Added
+
+- Add an Apple Silicon macOS CLI archive (`aarch64-apple-darwin`) to the
+  release workflow. GitHub's arm64 macOS runner builds it, and the release
+  asset check requires it.
+
 ### Removed
 
 - Removed the viewer's unused `forward` and `set_step_size` replay controls and its unused `branding` state, which `/snapshot` no longer reports.
@@ -11,6 +17,7 @@ This file tracks notable repo changes in progress on this branch.
 ### Fixed
 
 - The "Failed to start" link in the session overview no longer shows `&amp;` and similar in its tooltip.
+- Replaying a session `.log` no longer counts program output that starts with `{` as a skipped line, such as a line of pretty-printed application JSON. It now counts a line that is valid JSON and names a record type but is not a valid record, which it used to pass over, and it reads a record behind a prefix such as `app-1  | `, which it used to drop without a count.
 - A SIGINT or SIGTERM sent to the CLI alone now reaches the viewer it started (`replay`, `--dashboard` and `cargo viewer`), so a script or a process supervisor that stops the CLI no longer leaves the viewer listening.
 
 ## v0.2.0-alpha.7 - 2026-12-19
