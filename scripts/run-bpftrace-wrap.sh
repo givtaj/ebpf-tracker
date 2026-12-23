@@ -30,7 +30,7 @@ case "${transport}" in
     probe_file="${EBPF_TRACKER_PROBE:-/probes/execve.bt}"
     if [ ! -f "${probe_file}" ]; then
       echo "probe file not found: ${probe_file}" >&2
-      exit 2
+      exit 125
     fi
 
     case "${probe_file}" in
@@ -40,7 +40,7 @@ case "${transport}" in
         if [ "${EBPF_TRACKER_ALLOW_HOST_WIDE_PROBE:-0}" != "1" ]; then
           echo "custom bpftrace probe ${probe_file} is not automatically workload-scoped and may observe host-wide events" >&2
           echo "rerun with --allow-host-wide-probe to acknowledge that risk" >&2
-          exit 2
+          exit 125
         fi
         ;;
     esac
@@ -55,7 +55,7 @@ case "${transport}" in
     # Bookworm's bpftrace does not propagate the exit status of its -c child.
     # Keep a private handoff outside the mounted project so a successful tracer
     # cannot make a failed workload look successful.
-    status_dir="$(mktemp -d "${TMPDIR:-/tmp}/ebpf-tracker-status.XXXXXX")"
+    status_dir="$(mktemp -d "${TMPDIR:-/tmp}/ebpf-tracker-status.XXXXXX")" || exit 125
     trap 'rm -rf -- "${status_dir}"' EXIT
     export EBPF_TRACKER_STATUS_FILE="${status_dir}/workload-status"
 
@@ -65,7 +65,8 @@ case "${transport}" in
       tracer_status=$?
     fi
     if [[ "${tracer_status}" -ne 0 ]]; then
-      exit "${tracer_status}"
+      echo "bpftrace failed with exit status ${tracer_status}" >&2
+      exit 125
     fi
 
     if [[ ! -f "${EBPF_TRACKER_STATUS_FILE}" ]] || ! workload_status="$(cat -- "${EBPF_TRACKER_STATUS_FILE}")"; then
@@ -84,6 +85,6 @@ case "${transport}" in
     ;;
   *)
     echo "unsupported transport: ${transport}" >&2
-    exit 2
+    exit 125
     ;;
 esac

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stand-in for the viewer's Node.js in tests/exit_status.rs.
+exit "${VIEWER_STATUS:-0}"

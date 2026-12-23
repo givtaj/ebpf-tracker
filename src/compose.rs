@@ -4,6 +4,8 @@ use std::process::Command;
 use crate::runtime::{configure_runtime_command, RuntimeProfile};
 use crate::{interactive_pty_enabled, TransportMode, INTERACTIVE_PTY_ENV_NAME};
 
+const COMPOSE_SERVICE: &str = "bpftrace";
+
 pub(crate) struct ComposeRunConfig<'a> {
     pub(crate) compose_file: &'a Path,
     pub(crate) runtime_override_file: Option<&'a Path>,
@@ -16,15 +18,43 @@ pub(crate) struct ComposeRunConfig<'a> {
     pub(crate) wrapped_command: &'a [String],
 }
 
-pub(crate) fn build_compose_command(config: ComposeRunConfig<'_>) -> Command {
+fn compose_command(
+    compose_file: &Path,
+    runtime_override_file: Option<&Path>,
+    project_dir: &Path,
+) -> Command {
     let mut command = Command::new("docker");
-    command.arg("compose").arg("-f").arg(config.compose_file);
+    command.arg("compose").arg("-f").arg(compose_file);
 
-    if let Some(runtime_override_file) = config.runtime_override_file {
+    if let Some(runtime_override_file) = runtime_override_file {
         command.arg("-f").arg(runtime_override_file);
     }
 
-    command.arg("run").arg("--build").arg("--rm");
+    command.env("PROJECT_DIR", project_dir);
+    command
+}
+
+/// The image is built in a step of its own. `docker compose run --build` exits
+/// 1 when Docker is not running or the build fails, just as a traced command
+/// can, so its status could not say which of the two failed.
+pub(crate) fn build_image_command(
+    compose_file: &Path,
+    runtime_override_file: Option<&Path>,
+    project_dir: &Path,
+) -> Command {
+    let mut command = compose_command(compose_file, runtime_override_file, project_dir);
+    command.arg("build").arg(COMPOSE_SERVICE);
+    command
+}
+
+pub(crate) fn build_compose_command(config: ComposeRunConfig<'_>) -> Command {
+    let mut command = compose_command(
+        config.compose_file,
+        config.runtime_override_file,
+        config.project_dir,
+    );
+
+    command.arg("run").arg("--rm");
     command.arg("-e").arg(format!(
         "EBPF_TRACKER_TRANSPORT={}",
         config.transport_mode.as_str()
@@ -53,10 +83,7 @@ pub(crate) fn build_compose_command(config: ComposeRunConfig<'_>) -> Command {
         command.arg("-e").arg(format!("{key}={value}"));
     }
 
-    command
-        .arg("bpftrace")
-        .args(config.wrapped_command)
-        .env("PROJECT_DIR", config.project_dir);
+    command.arg(COMPOSE_SERVICE).args(config.wrapped_command);
 
     command
 }
@@ -100,7 +127,6 @@ mod tests {
                 "-f".to_string(),
                 "/tmp/docker-compose.override.yml".to_string(),
                 "run".to_string(),
-                "--build".to_string(),
                 "--rm".to_string(),
                 "-e".to_string(),
                 "EBPF_TRACKER_TRANSPORT=bpftrace".to_string(),

@@ -89,8 +89,15 @@ run_case 'success' 0 run /bin/sh -c 'exit 0'
 run_case 'nonzero workload status' 23 run /bin/sh -c 'exit 23'
 run_case 'missing executable' 127 run "${tmp_root}/does-not-exist"
 run_case 'terminated workload' 143 run /bin/sh -c 'kill -TERM $$'
-run_case 'tracer failure before workload' 41 tracer-failure /bin/sh -c 'exit 0'
-run_case 'tracer failure takes precedence' 42 after-failure /bin/sh -c 'exit 23'
+run_case 'tracer failure before workload' 125 tracer-failure /bin/sh -c 'exit 0'
+grep -Fq 'bpftrace failed with exit status 41' "${tmp_root}/stderr" || {
+  printf 'test-bpftrace-exit-status: FAIL: tracer diagnostic missing the tracer status\n' >&2
+  exit 1
+}
+run_case 'tracer failure takes precedence' 125 after-failure /bin/sh -c 'exit 23'
+EBPF_TRACKER_PROBE="${tmp_root}/no-probe.bt" run_case 'missing probe file' 125 run /bin/sh -c 'exit 0'
+EBPF_TRACKER_ALLOW_HOST_WIDE_PROBE=0 run_case 'custom probe without acknowledgement' 125 run /bin/sh -c 'exit 0'
+EBPF_TRACKER_TRANSPORT=other run_case 'unsupported transport' 125 run /bin/sh -c 'exit 0'
 run_case 'missing status fails closed' 125 no-status /bin/sh -c 'exit 0'
 run_case 'invalid status fails closed' 125 invalid-status /bin/sh -c 'exit 0'
 run_case 'out-of-range status fails closed' 125 out-of-range-status /bin/sh -c 'exit 0'
