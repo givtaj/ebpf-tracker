@@ -11,6 +11,9 @@ publish = false
 [dependencies]
 tempfile = "3"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [lib]
 name = "ebpf_tracker_viewer"
 path = "src/lib.rs"
