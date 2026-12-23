@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use attach::{parse_attach_args, run_attach, AttachArgs, AttachParseOutcome};
-use compose::{build_compose_command, ComposeRunConfig};
+use compose::{build_compose_command, build_image_command, ComposeRunConfig};
 use dashboard::{
     build_demo_args_for_dashboard, build_tracker_args_for_dashboard, run_with_dashboard,
 };
@@ -36,6 +36,9 @@ mod monitor;
 mod replay;
 mod runtime;
 
+/// Exit status for a failure of the tracker itself, as in `docker run`, `env`
+/// and `timeout`. Every other status is the traced command's own.
+const TRACKER_FAILED: i32 = 125;
 const DEFAULT_PROBE: &str = "/probes/execve.bt";
 const DEFAULT_CONFIG_FILE_NAME: &str = "ebpf-tracker.toml";
 const GENERATED_CONFIG_PROBE_FILE_NAME: &str = "generated-config.bt";
@@ -647,6 +650,7 @@ fn parse_args(args: Vec<String>) -> Result<ParseOutcome, String> {
                 dashboard.port = parse_dashboard_port(value)?;
                 index += 1;
             }
+            _ if arg.starts_with('-') => return Err(format!("unknown flag: {arg}")),
             _ => break,
         }
     }
@@ -1100,6 +1104,18 @@ impl ResolvedRunPlan {
             probe_file,
             perf_events,
         })
+    }
+
+    fn build_image(&self, project_dir: &Path) -> Result<ExitStatus, String> {
+        build_image_command(
+            &self.runtime_resolution.compose_file,
+            self.runtime_override.as_deref(),
+            project_dir,
+        )
+        .stdin(Stdio::null())
+        .stdout(io::stderr())
+        .status()
+        .map_err(|err| format!("failed to run docker compose: {err}"))
     }
 
     fn build_command(&self, cli_args: &CliArgs, project_dir: &Path) -> Command {
@@ -1947,6 +1963,10 @@ fn run_demo(demo_args: DemoArgs) -> Result<i32, String> {
 fn run_cli(cli_args: CliArgs, project_dir: PathBuf) -> Result<i32, String> {
     let run_plan = ResolvedRunPlan::resolve(&cli_args, &project_dir)?;
     run_plan.maybe_report_runtime_assets();
+    if !run_plan.build_image(&project_dir)?.success() {
+        eprintln!("docker compose could not build the tracing image; the command was not started");
+        return Ok(TRACKER_FAILED);
+    }
     let command = run_plan.build_command(&cli_args, &project_dir);
 
     if cli_args.emit_mode == EmitMode::Jsonl {
@@ -2030,7 +2050,7 @@ pub fn main_entry() -> i32 {
         Err(message) => {
             eprintln!("{message}");
             print_usage();
-            1
+            TRACKER_FAILED
         }
     }
 }
@@ -2072,6 +2092,25 @@ mod tests {
                 Some("--version")
             );
         }
+    }
+
+    #[test]
+    fn unknown_flag_is_an_error_only_before_the_command() {
+        let command = |args: &str| match parse_args(args.split(' ').map(String::from).collect()) {
+            Ok(ParseOutcome::Run(cli_args)) => Ok(cli_args.command.join(" ")),
+            Ok(_) => panic!("{args} should run a command"),
+            Err(error) => Err(error),
+        };
+
+        assert_eq!(
+            command("--emitt jsonl cargo test"),
+            Err("unknown flag: --emitt".to_string())
+        );
+        assert_eq!(
+            command("cargo test --emitt"),
+            Ok("cargo test --emitt".to_string())
+        );
+        assert_eq!(command("-- -tool --emitt"), Ok("-tool --emitt".to_string()));
     }
 
     #[test]

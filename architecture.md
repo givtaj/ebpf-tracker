@@ -35,7 +35,7 @@ flowchart TB
     end
 
     subgraph runtime["Privileged Linux Docker runtime"]
-        compose["docker compose run --build --rm<br/>privileged + pid: host"]
+        compose["docker compose build, then run --rm<br/>privileged + pid: host"]
         mount["Project bind mount<br/>read-write /workspace"]
         wrapper["run-bpftrace-wrap.sh"]
         scoped["Built-in/config probe<br/>cpid + descendant TID map"]

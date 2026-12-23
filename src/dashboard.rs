@@ -5,7 +5,9 @@ use std::process::{Command, Stdio};
 use std::thread;
 
 use crate::intelligence::append_intelligence_args;
-use crate::{exit_code, CliArgs, DashboardOptions, DemoArgs, EmitMode, INTERACTIVE_PTY_ENV_NAME};
+use crate::{
+    CliArgs, DashboardOptions, DemoArgs, EmitMode, INTERACTIVE_PTY_ENV_NAME, TRACKER_FAILED,
+};
 
 pub(crate) fn build_tracker_args_for_dashboard(cli_args: &CliArgs) -> Vec<String> {
     let mut args = Vec::new();
@@ -135,7 +137,7 @@ pub(crate) fn run_viewer_command(mut command: Command) -> Result<i32, String> {
         .map_err(|_| "dashboard stderr forwarding thread panicked".to_string())?;
     err_result.map_err(|err| format!("dashboard stderr forwarding failed: {err}"))?;
 
-    Ok(exit_code(&status))
+    Ok(if status.success() { 0 } else { TRACKER_FAILED })
 }
 
 fn resolve_dashboard_script() -> Result<PathBuf, String> {

@@ -160,6 +160,9 @@ ebpf-tracker --transport perf --emit jsonl cargo run
 ebpf-tracker --runtime node /bin/sh -lc "npm run dev"
 ```
 
+Options for `ebpf-tracker` go before the command, and an unknown one is an
+error. If the command's own name begins with a dash, put `--` before it.
+
 Without installing from a checkout:
 
 ```bash
@@ -169,8 +172,8 @@ cargo run --bin ebpf-tracker -- cargo run
 The tracer follows the complete wrapped process tree. Rust sessions therefore
 include `cargo`, `rustc`, linkers, and the app; Node sessions can include `npm`,
 `node`, package scripts, and their children. This is expected session signal,
-not app-only profiling. The wrapper preserves the underlying command's exit
-status.
+not app-only profiling. The wrapper preserves the underlying command's
+[exit status](#exit-status).
 
 Rust runs cache both `CARGO_HOME` and `CARGO_TARGET_DIR` in Docker volumes keyed
 by the project path. That keeps registry downloads and build artifacts out of
@@ -191,6 +194,44 @@ compiler, dependency, and application activity in one session trace.
 The binary must be runnable inside the Linux tracing runtime. On macOS, build
 for Linux in a compatible container or remote Linux host before using this
 direct-binary path.
+
+### Exit Status
+
+`ebpf-tracker` ends with your command's own exit status, or with 125 when the
+tracker failed. `docker run`, `env` and `timeout` use 125 the same way.
+
+| Status | Meaning |
+| --- | --- |
+| 125 | The tracker failed: an unknown option or other wrong usage, wrong configuration, Docker missing or not running, an image that cannot be built, or a bpftrace error. The reason is on `stderr`. Your command did not start, or its result is unknown. |
+| 126 | Your command was found in the container but cannot run. |
+| 127 | Your command was not found in the container. |
+| 128 + *n* | Signal *n* ended your command, for example 137 for `SIGKILL`. |
+| Any other | Your command's own exit status. |
+
+```bash
+ebpf-tracker cargo test
+case $? in
+  0) echo "tests passed" ;;
+  125) echo "no result: the tracker failed" >&2 ;;
+  *) echo "tests failed" >&2 ;;
+esac
+```
+
+The number alone cannot settle these cases, so read `stderr`:
+
+- Your command may itself end with 125, 126, 127 or more. `ebpf-tracker`
+  passes that on unchanged.
+- Docker can build the image and then refuse to start the container, for
+  example when `[runtime]` asks for more CPUs than the host has. Docker Compose
+  reports that as 1.
+- With `--transport perf`, the status is the one that `perf trace` returns, not
+  your command's.
+
+`replay`, `see` and `--dashboard` open the viewer, and their status is about the
+viewer: 125 when it fails. They report neither your command's status nor a
+failed trace. When your command or the trace fails, the page shows **Capture
+stopped**, with the tracker's messages under **Live diagnostics**. The other
+subcommands also use 125 for their own errors.
 
 ### Workload Scoping
 
