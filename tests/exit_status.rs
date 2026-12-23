@@ -2,14 +2,19 @@
 //! or 125 when the tracker failed.
 #![cfg(unix)]
 
+use std::fs;
 use std::process::{Command, Output};
 
 const STAND_INS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stand-ins");
 
 fn tracker(args: &[&str], env: &[(&str, &str)]) -> Output {
+    tracker_in(env!("CARGO_TARGET_TMPDIR"), args, env)
+}
+
+fn tracker_in(project: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ebpf-tracker"))
         .args(args)
-        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .current_dir(project)
         .env_remove("EBPF_TRACKER_COMPOSE_FILE")
         .env("EBPF_TRACKER_CACHE_DIR", env!("CARGO_TARGET_TMPDIR"))
         .env("PATH", STAND_INS)
@@ -78,6 +83,47 @@ fn build_output_stays_off_stdout() {
         let output = tracker(&["--emit", mode, "/bin/true"], &[]);
         assert!(output.stdout.is_empty(), "{mode}: {output:?}");
         assert!(String::from_utf8_lossy(&output.stderr).contains("stand-in: building"));
+    }
+}
+
+#[test]
+fn build_output_stays_out_of_the_session_log() {
+    // A folder of its own: two logs started in the same second share a name.
+    let project = concat!(env!("CARGO_TARGET_TMPDIR"), "/session-log");
+    fs::create_dir_all(project).expect("project folder should be created");
+    for mode in ["raw", "jsonl"] {
+        let output = tracker_in(project, &["--log-enable", "--emit", mode, "/bin/true"], &[]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let path = stderr
+            .lines()
+            .find_map(|line| line.strip_prefix("logging enabled: "))
+            .expect("the tracker should name its session log");
+        let log = fs::read_to_string(path).expect("session log should be readable");
+        assert!(log.contains("stand-in: command started"), "{mode}: {log}");
+        assert!(!log.contains("stand-in: building"), "{mode}: {log}");
+    }
+}
+
+#[test]
+fn the_image_is_built_with_the_files_and_folder_of_the_run() {
+    let dir = env!("CARGO_TARGET_TMPDIR");
+    let compose = format!("{dir}/compose.yml");
+    let config = format!("{dir}/limits.toml");
+    let limits = "[probe]\nexec = true\n[runtime]\npids_limit = 256\n";
+    fs::write(&compose, "").expect("compose file should be written");
+    fs::write(&config, limits).expect("config should be written");
+    let output = tracker(
+        &["--config", config.as_str(), "/bin/true"],
+        &[("EBPF_TRACKER_COMPOSE_FILE", compose.as_str())],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let project = fs::canonicalize(dir).expect("project folder should exist");
+    for step in ["build bpftrace", "run --rm"] {
+        let call = format!(
+            "stand-in: {}: docker compose -f {compose} -f {dir}/generated-runtime.override.yml {step}",
+            project.display()
+        );
+        assert!(stderr.contains(&call), "{call}\nis not in:\n{stderr}");
     }
 }
 

@@ -227,9 +227,11 @@ The number alone cannot settle these cases, so read `stderr`:
 - With `--transport perf`, the status is the one that `perf trace` returns, not
   your command's.
 
-`replay` and `--dashboard` open the viewer and do not report a command's
-status. They end with 125 when the viewer fails. The other subcommands also use
-125 for their own errors.
+`replay`, `see` and `--dashboard` open the viewer, and their status is about the
+viewer: 125 when it fails. They report neither your command's status nor a
+failed trace. When your command or the trace fails, the page shows **Capture
+stopped**, with the tracker's messages under **Live diagnostics**. The other
+subcommands also use 125 for their own errors.
 
 ### Workload Scoping
 
