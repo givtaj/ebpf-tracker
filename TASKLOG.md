@@ -12,13 +12,26 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ## Active
 
+### Focused Alpha Release
+
+- 2026-10-26 | Task: Align the alpha with the user's clarified target: a Linux Docker Axum server, using Roots as the reference application | Owner: Codex | Status: superseded by the 2026-10-28 authorized same-container launcher decision; Roots remains unchanged | Output: Roots source audit and revised `docs/alpha-scope.md`
+- 2026-10-26 | Task: Verify packaged Linux binaries without the build checkout, including embedded assets and Node tracing | Agent: alpha-release-audit | Status: implemented; live verification pending release workflow | Output: installed alpha gate in release asset assembly
+
+### Platform Attach And Cloud Targets
+
+- 2026-03-25 | Task: Follow up with an `inspektor-gadget` attach backend implementation for Kubernetes and AWS EKS targets | Owner: Codex | Status: deferred during focused alpha | Output: `docs/alpha-scope.md`
+- 2026-03-25 | Task: Follow up with a `tetragon` attach backend implementation for long-running Kubernetes and AWS EKS targets | Owner: Codex | Status: deferred during focused alpha | Output: `docs/alpha-scope.md`
+- 2026-03-25 | Task: Evaluate and scope `aws-ecs` attach support for EC2 launch type after the EKS path is stable | Owner: Codex | Status: deferred during focused alpha | Output: `docs/alpha-scope.md`
+
+## Completed
+
 ### Alpha.7 release
 
 - 2026-12-19 | Task: Prepare alpha.7 | Owner: Claude | Status: released. #7, #18, #19 and #20 are merged; the tag `v0.2.0-alpha.7` on `9c127bb` published the prerelease at 17:46 UTC after every release job passed, and the fresh download checks passed the same day | Output: v0.2.0-alpha.7, PR #20 and `docs/alpha-validation.md`
 
 ### Alpha.6 release
 
-- 2026-12-14 | Task: Publish the capture-trust, application-identity, collector-version and no-BTF changes as alpha.6 | Owner: Claude Code | Status: release preparation. CI on `main` passed at `957f314` before the version bump. | Output: tagged release, public archives and alpha validation record
+- 2026-12-14 | Task: Publish the capture-trust, application-identity, collector-version and no-BTF changes as alpha.6 | Owner: Claude Code | Status: released as v0.2.0-alpha.6 on 2026-12-14. CI on `main` passed at `957f314` before the version bump. | Output: tagged release, public archives and alpha validation record
 
 ### Application identity
 
@@ -49,72 +62,49 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ### Focused Alpha Release
 
+- 2026-10-26 | Task: Repair customer CLI command resolution and strengthen live alpha acceptance | Agent: alpha-ci-fix | Status: completed | Output: command-resolution regression checks; JSONL, four-probe demo, and exit-status gates; live verification pending Linux CI
 - 2026-11-28 | Task: Test the published alpha.4 package on the existing Roots development checkout without a copy; preserve edits, database and initial service state | Owner: Codex | Status: completed; health 200, 37 scoped syscalls/14 successful completed opens, clean shutdown and public-CLI replay PASS; all 2,285 recorded files/Git state and logical database contents preserved, stopped Roots state restored; external HTTPS adjustment documented and unrelated Docker activity untouched | Output: `docs/roots-pilot-2026-11-28.md`, local private evidence
 - 2026-11-28 | Task: Review current Roots startup and read-only request safety, pilot preservation guards and final evidence | Agent: roots-alpha4-review | Status: completed; source, harness, public artifact identity, live capture/replay, final preservation and sanitized report review PASS | Output: pilot safety and acceptance review
-
 - 2026-11-28 | Task: Publish the sanitized alpha.4 Roots pilot report, preserving unrelated local edits and private operational evidence | Owner: Codex | Status: completed; four-document publication candidate reviewed, private traces/database evidence and unrelated task-log edits excluded | Output: `docs/roots-pilot-2026-11-28.md` and related documentation
 - 2026-11-28 | Task: Independently review the alpha.4 Roots report publication diff for accuracy, scope and privacy | Agent: roots-alpha4-publish-review | Status: completed; capture, artifact identity, preservation, coverage limits and sanitized diff PASS | Output: documentation publication review
-
 - 2026-11-28 | Task: Merge and publish alpha.4, then verify public artifacts on the isolated synthetic Axum fixture; preserve Roots and the primary checkout | Owner: Codex | Status: completed; alpha.4 published from 8aba95b, all seven tagged jobs and five public downloads PASS; fresh ARM64 capture/replay PASS with documented fixture-only HTTPS mirror adjustment; receipt review, owned cleanup and primary preservation PASS | Output: release v0.2.0-alpha.4 and `docs/alpha-validation.md`
 - 2026-11-28 | Task: Finalize alpha.4 release notes, installation guide and scope documentation | Agent: alpha4-release-docs | Status: completed; both-architecture download/checksum recipes and pinned documentation links PASS | Output: release-facing documentation
 - 2026-11-28 | Task: Review alpha.4 native release gates, packaging, exact-head CI and final public verification receipt | Agent: alpha4-release-audit | Status: completed; all seven tagged jobs, native missing-file/control results, installed Linux archive, public digests, scoped HTTPS adjustment and final sanitized receipt PASS | Output: release gate and publication receipt review
-
 - 2026-11-25 | Task: Implement focused alpha.4 missing-file debugging in the synthetic Axum Docker example; preserve Roots and its database | Owner: Codex | Status: completed; 138 workspace tests, 14 Linux agent tests, native ARM64 installed-package capture and offline replay PASS; four ENOENT failures and five successful controls verified; native amd64 CI/publication remain pending | Output: `docs/alpha-validation.md`, Axum example, collector and replay
 - 2026-11-25 | Task: Add scoped file-open results and backwards-compatible event parsing for alpha.4 | Agent: alpha4-open-results | Status: completed; TID correlation, return values, errno, legacy unknown outcomes and focused tests PASS | Output: `subagents/alpha4-open-results.md`
 - 2026-11-25 | Task: Add the synthetic Axum missing-file route and installed-package acceptance assertions | Agent: alpha4-fixture | Status: completed; bounded concurrent requests, independent kernel assertions and successful controls PASS; explicit worker identity fixed after live validation | Output: `subagents/alpha4-fixture.md`
 - 2026-11-25 | Task: Display file-open failures and legacy unknown outcomes in offline replay | Agent: alpha4-viewer | Status: completed; four viewer tests, actual capture replay and browser check PASS | Output: `subagents/alpha4-viewer.md`
 - 2026-11-25 | Task: Cross-review alpha.4 collection, fixture acceptance and replay semantics | Agents: alpha4-open-results, alpha4-viewer | Status: completed; misleading journey labels and concurrency wording corrected; failure-row layout fixed after browser inspection | Output: independent review notes and validated corrections
-
 - 2026-11-25 | Task: Review and prepare the completed alpha.3 Roots pilot report for GitHub publication | Owner: Codex | Status: completed; four-document publication candidate reviewed for accuracy, privacy and links; private evidence and unrelated historical edit excluded | Output: four documentation files
 - 2026-11-25 | Task: Independently review the pilot documentation publication diff for scope, accuracy and privacy | Agent: pilot-report-publish-review | Status: completed; retained evidence and resolved bridge explanation match the public diff; no private-data disclosures found | Output: documentation publication review
-
 - 2026-11-25 | Task: Explain the Docker default bridge ID change using read-only logs and metadata, without changing Roots or the database | Owner: Codex | Status: completed; cached baseline plus Resource Saver VM wake at first read-only inspection container confirmed; exact daemon source recreates default bridge; no Roots/database changes or Docker API calls during investigation | Output: local bridge investigation receipt
 - 2026-11-25 | Task: Independently reconstruct pilot command and network chronology | Agent: bridge-timeline-review | Status: completed; independent log/source-command chronology confirms VM wake and bridge creation before build or live Roots startup | Output: timeline review
-
 - 2026-11-25 | Task: Test the published alpha.3 runtime on the existing Roots development checkout without a copy; preserve current edits, database and initial service state | Owner: Codex | Status: completed; published package health/capture/shutdown/replay PASS; all 2,259 file hashes and logical schema/data/ownership/ACL hashes match; initial stopped service state restored; independent receipt review PASS; default bridge identity difference during preparation recorded | Output: local alpha.3 Roots pilot receipt
 - 2026-11-25 | Task: Review final published alpha.3 Roots evidence and preservation claims | Agent: roots-alpha3-review | Status: completed; artifact and trace hashes, full file/Git baseline, database hashes, cleanup/replay and scoped network qualification verified | Output: pilot acceptance review
 - 2026-11-25 | Task: Independently review current Roots startup/request safety and pilot preservation plan | Agent: roots-alpha3-review | Status: completed; current startup and health are read-only; initial absence, scoped cleanup, database and source preservation guards reviewed | Output: source and lifecycle review
-
 - 2026-11-25 | Task: Publish a new focused alpha with native ARM64 and amd64 runtime packages, exact-tag validation and fresh public download verification | Owner: Codex | Status: completed; alpha.3 published from b857567; all seven tagged jobs 45606627217 PASS, all five anonymous downloads/digests and both copy-paste recipes PASS; fresh ARM64 capture, lifecycle, replay and scoped cleanup PASS | Output: `docs/alpha-validation.md`, release v0.2.0-alpha.3
 - 2026-11-25 | Task: Add architecture-specific ARM64 runtime release validation and complete asset assembly | Agent: arm64-release-ci | Status: completed; native matrices and isolated manifest assembly implemented; actual-package assembly and missing/corrupt/wrong-architecture rejection checks PASS | Output: GitHub Actions release/CI configuration and focused release-tooling checks
 - 2026-11-25 | Task: Update public installation and release documentation for alpha.3 dual-architecture runtime packages | Agent: arm64-release-docs | Status: completed; 17 Bash syntax checks and both-architecture download, fallback and failure recipes PASS | Output: README, Docker guide, runbook and release notes
 - 2026-11-25 | Task: Verify exact-tag alpha.3 runtime publication evidence | Agent: arm64-release-ci | Status: completed; exact-tag native logs, complete seven-job success and five public assets verified | Output: native job results and public release binding
 - 2026-11-25 | Task: Review final alpha.3 public verification receipt against retained evidence | Agent: alpha3-final-review | Status: completed; all public digests, guide copies, local identity/capture/lifecycle/replay and privacy claims match retained evidence | Output: publication receipt review
 - 2026-11-25 | Task: Independently review alpha.3 publication scope, package gating and public documentation | Agent: alpha3-final-review | Status: completed; no release blockers found; native workflow and fresh public-download gates remain required | Output: release-preparation review
-
 - 2026-11-25 | Task: Pilot alpha.2 against the existing Roots development checkout, preserving edits, database storage and initial service state | Owner: Codex | Status: completed for authorized ARM64 source-built route; health 200, 35 scoped syscall records, shutdown 0, process reaping and offline replay PASS; logical database hashes match, 104 API inputs unchanged and own services/network removed; concurrent Roots report edits preserved; published alpha.2 ARM64 unavailable | Output: `docs/roots-pilot-2026-11-25.md`, `output/roots-pilot-2026-11-25/arm64/summary.json`
 - 2026-11-25 | Task: Build and verify native ARM64 runtime from exact alpha.2 tag for the authorized Roots pilot | Agent: roots-arm64-package | Status: completed; 13 Linux agent tests and clean Bookworm installation PASS; package digest 6464e214ee2483d96e8a51fd42e2d7a497ee524c8f95d190fcb3a2dc421810f3 | Output: `output/roots-pilot-2026-11-25/arm64/`
 - 2026-11-25 | Task: Review pilot lifecycle, storage preservation and offline replay checks | Agent: roots-pilot-review | Status: completed; bounded dump, resilient scoped cleanup, network ownership and normal PostgreSQL recovery boundary reviewed | Output: pilot receipt review
 - 2026-11-25 | Task: Review Roots normal entrypoint, read-only request and startup side effects for the local pilot | Agent: roots-pilot-review | Status: completed; roots-api startup and GET /api/health are read-only; architecture fallback requires separately identified source build | Output: findings incorporated into pilot receipt
-
 - 2026-10-28 | Task: Preserve verified runtime bytes while using GitHub-safe public filenames and matching checksums | Agent: alpha-release-audit | Status: completed; all three public binary downloads and checksums verified; future assembly and dual-filename verifier tested with actual assets | Output: release asset assembly and verifier
-
 - 2026-10-28 | Task: Make concurrent noise proof atomic after an empty snapshot failed main CI | Agent: alpha-ci-fix | Status: completed; 4,000 concurrent read assertions, PR CI, main CI and tagged release passed | Output: isolated fixture noise writers
-
 - 2026-10-28 | Task: Repair installed-archive fixture cleanup after successful acceptance, and publish a fresh alpha.2 tag without rewriting alpha.1 | Agent: alpha-release-audit | Status: completed; six Linux ownership/status cases and full tagged release 40726471342 passed; alpha.2 published | Output: `scripts/installed-alpha-smoke.sh`, release workflow validation
-
 - 2026-10-28 | Task: Deliver the authorized same-container Axum tracing alpha: native launcher, Bookworm package, Docker/CI recipe, and isolated live acceptance; leave Roots unchanged | Owner: Codex | Status: completed; v0.2.0-alpha.2 published from b760645; native amd64 release gates and public download checksums verified; local arm64 acceptance retained | Output: `docs/in-container.md`, `docs/alpha-validation.md`, package and fixture
 - 2026-10-28 | Task: Implement the native Linux tracing launcher with privilege dropping, signal forwarding, exit status, and JSONL output | Agent: alpha-scope-audit | Status: completed; removed diagnostics; known-bad kernel rejected before launch; two kernel guard tests passed | Output: `crates/ebpf-tracker-agent/`
 - 2026-10-28 | Task: Build the Bookworm runtime Debian package and integrate verified release assets | Agent: alpha-release-audit | Status: completed; arm64 package installed; final workflow review passed; downloaded-checksum guidance corrected | Output: package build scripts, Docker builder, release workflow
 - 2026-10-28 | Task: Add an isolated Axum/PostgreSQL fixture and same-container runtime acceptance in CI | Agent: alpha-ci-fix | Status: completed; stronger startup/exit-23 capture, kernel evidence and 13 wrapper regressions passed; native amd64 CI 40717437051 passed | Output: `examples/axum-container/`, runtime smoke script, CI workflow
-
-- 2026-10-26 | Task: Align the alpha with the user's clarified target: a Linux Docker Axum server, using Roots as the reference application | Owner: Codex | Status: superseded by the 2026-10-28 authorized same-container launcher decision; Roots remains unchanged | Output: Roots source audit and revised `docs/alpha-scope.md`
 - 2026-10-26 | Task: Inspect Roots Axum runtime and disposable integration requirements without changing Roots | Agent: roots-axum-audit | Status: completed (read-only) | Output: Axum 0.8 / Docker / PostgreSQL source facts, existing-container recommendation, thread/container isolation and service continuity acceptance; no Roots files or services changed
-
 - 2026-10-26 | Task: Prepare a focused alpha release around a supported development workflow and verify current release readiness | Owner: Codex | Status: completed through the published v0.2.0-alpha.2 in-container alpha | Verification: strict Linux PR CI passed on `9b549db` (https://github.com/givtaj/ebpf-tracker/actions/runs/40313892899); local release gate passed, 130 workspace tests plus helper quoting test, 11 exit-status regressions, 4 command-resolution regressions, viewer/replay and dataset smoke passed; private vulnerability reporting enabled | Output: `docs/alpha-scope.md`, release preparation and gates
 - 2026-10-26 | Task: Audit and repair release tooling, packaging, versioning, and validation blockers | Agent: alpha-release-audit | Status: completed | Output: prerelease workflow, version checks, archive regression checks
 - 2026-10-26 | Task: Review the product surface and implement installed replay and version discovery for the focused alpha | Agent: alpha-scope-audit | Status: completed | Output: root replay/version commands, unit/integration tests, offline replay smoke
-- 2026-10-26 | Task: Repair customer CLI command resolution and strengthen live alpha acceptance | Agent: alpha-ci-fix | Status: completed | Output: command-resolution regression checks; JSONL, four-probe demo, and exit-status gates; live verification pending Linux CI
 - 2026-10-26 | Task: Preserve the wrapped workload exit status through bpftrace collection | Agent: alpha-runtime-exit | Status: completed | Output: supervised status handoff; 11 wrapper regressions and quoting unit test passed; live Linux gate pending
-- 2026-10-26 | Task: Verify packaged Linux binaries without the build checkout, including embedded assets and Node tracing | Agent: alpha-release-audit | Status: implemented; live verification pending release workflow | Output: installed alpha gate in release asset assembly
 
-### Platform Attach And Cloud Targets
-
-- 2026-03-25 | Task: Follow up with an `inspektor-gadget` attach backend implementation for Kubernetes and AWS EKS targets | Owner: Codex | Status: deferred during focused alpha | Output: `docs/alpha-scope.md`
-- 2026-03-25 | Task: Follow up with a `tetragon` attach backend implementation for long-running Kubernetes and AWS EKS targets | Owner: Codex | Status: deferred during focused alpha | Output: `docs/alpha-scope.md`
-- 2026-03-25 | Task: Evaluate and scope `aws-ecs` attach support for EC2 launch type after the EKS path is stable | Owner: Codex | Status: deferred during focused alpha | Output: `docs/alpha-scope.md`
-
-## Completed
 
 ### Trace reading redesign
 

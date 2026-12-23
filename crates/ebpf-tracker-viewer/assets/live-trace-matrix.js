@@ -305,7 +305,6 @@ function createState() {
     replaySha256: null,
     status: "starting",
     progress: { emitted: 0, total: 0 },
-    branding: null,
     library: [],
     activeLibraryId: null,
     intelligence: null,
@@ -343,7 +342,6 @@ function beginSource(state, options, capture = options.replayFile ? readReplayCa
   state.tracerEnded = false;
   state.exitCode = null;
   state.exitSignal = null;
-  state.branding = null;
   state.progress = { emitted: 0, total: 0 };
   state.replay = defaultReplayState();
   state.records = [];
@@ -819,7 +817,6 @@ function startReplay(options, capture, state, generation, onEnd) {
         case "restart": seek(0, true); break;
         case "backward": seek(Math.max(0, index - jump)); break;
         case "step": seek(Math.min(records.length, index + (payload.count ? jump : 1))); break;
-        case "forward": seek(Math.min(records.length, index + jump), !replay.paused); break;
         case "seek": {
           if (!Number.isFinite(value)) return { ok: false, message: "Invalid replay time" };
           const time = Math.max(0, Math.min(value, offsets.at(-1) || 0));
@@ -833,9 +830,6 @@ function startReplay(options, capture, state, generation, onEnd) {
           replay.speed = value;
           if (!replay.paused && !replay.ended) resume();
           else broadcast(state, "position", transport(state));
-          break;
-        case "set_step_size":
-          replay.stepSize = Math.max(1, Math.min(Math.floor(value || 8), 64));
           break;
         default: return { ok: false, message: `Unknown control action: ${action}` };
       }
@@ -920,7 +914,6 @@ function clearTraceState(state) {
   state.recentOpenFailures = [];
   state.writes = [];
   state.startedAt = null;
-  state.branding = null;
   state.progress.emitted = 0;
   state.intelligence = null;
 }
@@ -947,7 +940,6 @@ const LIVE_LIMIT = 20000;
 function handleTraceRecord(event, state, options = {}) {
   if (!isTraceRecord(event)) return;
   state.startedAt ??= captureTime(event);
-  if (event.type === "session") ingestSession(event, state);
   if (event.type === "syscall") ingestSyscall(event, state);
   if (state.mode !== "live") return;
   state.records.push(event);
@@ -956,17 +948,6 @@ function handleTraceRecord(event, state, options = {}) {
     state.omitted += 1000;
   }
   if (options.broadcast !== false) broadcast(state, "record", { event, omitted: state.omitted });
-}
-
-function ingestSession(event, state) {
-  state.branding = {
-    demo_name: event.demo_name || null,
-    product_name: event.product_name || "ebpf-tracker",
-    product_tagline: event.product_tagline || null,
-    sponsor_name: event.sponsor_name || null,
-    sponsor_message: event.sponsor_message || null,
-    sponsor_url: event.sponsor_url || null
-  };
 }
 
 function ingestSyscall(event, state) {
@@ -1051,7 +1032,6 @@ function buildSnapshot(state) {
     viewerSha256: VIEWER_SHA256,
     status: state.status,
     progress: state.progress,
-    branding: state.branding,
     intelligence: state.intelligence,
     library: state.library.map((entry) => ({
       id: entry.id,
@@ -3003,7 +2983,7 @@ function traceReader(report) {
       `<article class="${glyph}"><h2>${action(name, "View all " + name.toLowerCase(),
         icon(glyph) + name + '<span class="count">' + count + '</span>' + icon("right"), "section-link")}</h2>
       <p class="summary">${label}</p>${content}${footer ? '<div class="foot">' + footer + '</div>' : ''}</article>`;
-    const link = (id, label) => action(id, label, label + icon("jump"), "text");
+    const link = (id, label) => action(id, label, esc(label) + icon("jump"), "text");
     const execs = counts.get("execve") || 0;
     const starts = programs.reduce((sum, p) => sum + p.starts, 0);
     const pids = programs.length === 1 ? new Set(programs[0].rows.map(r => r.raw.pid)) : null;
@@ -3034,7 +3014,7 @@ function traceReader(report) {
     }).join("");
     const programsPanel = section("Programs", "program", programs.length, execs ? `${starts} started · ${failedExecs.length} failed${execs > starts + failedExecs.length ? " · " + (execs - starts - failedExecs.length) + " unknown" : ""}` : "No execve recorded",
       `<div class="processes">${processList}</div>${executable ? '<code class="program-path">' + esc(executable) + '</code>' : ''}`,
-      failedExecs.length ? link("exec", "Failed to start · " + esc(pathEnd(failedExecs[0].file))) :
+      failedExecs.length ? link("exec", "Failed to start · " + pathEnd(failedExecs[0].file)) :
         programs.length > 6 ? link("Programs", "All " + programs.length + " programs") : "");
     const filesPanel = section("Files", "file", files.length,
       `${plural(counts.get("open_at") || 0, "open")} · ${written.length} with matched writes`, fileList,
