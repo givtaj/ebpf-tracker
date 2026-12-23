@@ -16,7 +16,8 @@ usage() {
 Usage: bash scripts/runtime-smoke.sh [--with-perf-smoke] [--with-demo-smoke]
 
 The default path runs the standard bpftrace-backed JSONL smoke and verifies
-that a wrapped command's nonzero exit status is preserved.
+that a wrapped command's nonzero exit status is preserved and that its output
+stays out of the trace.
 Use --with-perf-smoke to additionally exercise the perf transport path.
 Use --with-demo-smoke to verify all four event kinds and session metadata
 from the session-io-demo workload.
@@ -135,6 +136,18 @@ fi
 [[ "${workload_status}" -eq 23 ]] || fail "expected wrapped exit status 23, got ${workload_status}"
 validate_jsonl "${tmp_root}/trace-exit.jsonl"
 printf '[runtime-smoke] wrapped exit status 23 preserved\n'
+
+printf '[runtime-smoke] checking that program output stays out of the trace\n'
+text_output_file="${tmp_root}/trace-text.jsonl"
+"${tracker_cmd[@]}" --emit jsonl /bin/sh -c \
+  'for step in 1 2 3; do printf "${step}0%% "; /bin/sleep 0.3; done; echo "@total: 7"; echo "@total: 7" >&2' \
+  >"${text_output_file}" || fail "traced session with program output failed"
+validate_jsonl "${text_output_file}"
+starts="$(grep -c '"kind":"execve","comm":"sh"' "${text_output_file}" || true)"
+[[ "${starts}" -eq 3 ]] || fail "expected the 3 starts of /bin/sleep in the trace, got ${starts}"
+if grep -q '"metric":"total"' "${text_output_file}"; then
+  fail "a line that the program printed was read as a trace total"
+fi
 
 if [[ "${run_perf_smoke}" -eq 1 ]]; then
   run_jsonl_smoke "perf" "${perf_output_file}" --transport perf

@@ -1130,6 +1130,7 @@ impl ResolvedRunPlan {
             project_dir,
             runtime_profile: self.runtime_profile,
             transport_mode: cli_args.transport_mode,
+            emit_mode: cli_args.emit_mode,
             extra_env: &extra_env,
             probe_file: self.probe_file.as_deref(),
             perf_events: self.perf_events.as_deref(),
@@ -1185,11 +1186,10 @@ fn append_log_bytes(log_file: &Arc<Mutex<File>>, bytes: &[u8]) -> io::Result<()>
 }
 
 fn append_stream_record(log_file: &Arc<Mutex<File>>, record: &StreamRecord) -> io::Result<()> {
-    let serialized =
+    let mut line =
         serde_json::to_string(record).map_err(|err| io::Error::other(err.to_string()))?;
-    append_log_bytes(log_file, serialized.as_bytes())?;
-    append_log_bytes(log_file, b"\n")?;
-    Ok(())
+    line.push('\n');
+    append_log_bytes(log_file, line.as_bytes())
 }
 
 fn trim_line_endings(bytes: &[u8]) -> &[u8] {
@@ -1223,19 +1223,22 @@ fn forward_passthrough_bytes(bytes: &[u8], terminal_lock: &Arc<Mutex<()>>) -> io
     Ok(())
 }
 
+/// `records` names the transport whose records are in this stream. With `None`,
+/// every line is program output.
 fn process_jsonl_line_bytes(
     line_bytes: &[u8],
     log_file: Option<&Arc<Mutex<File>>>,
     terminal_lock: &Arc<Mutex<()>>,
-    transport_mode: TransportMode,
+    records: Option<TransportMode>,
     intelligence: Option<&IntelligenceReporter>,
     summary: &mut JsonlCopySummary,
 ) -> io::Result<()> {
-    if let Some(record) = stream_record_for_bytes(line_bytes, transport_mode) {
+    let record = records.and_then(|transport| stream_record_for_bytes(line_bytes, transport));
+    if let Some(record) = record {
         if let Some(log_file) = log_file {
             append_stream_record(log_file, &record)?;
         }
-        if transport_mode == TransportMode::Perf {
+        if records == Some(TransportMode::Perf) {
             summary.perf_session.observe(&record);
         }
         if let Some(intelligence) = intelligence {
@@ -1315,7 +1318,7 @@ fn copy_stream_jsonl<R: Read>(
     reader: R,
     log_file: Option<Arc<Mutex<File>>>,
     terminal_lock: Arc<Mutex<()>>,
-    transport_mode: TransportMode,
+    records: Option<TransportMode>,
     intelligence: Option<IntelligenceReporter>,
 ) -> io::Result<JsonlCopySummary> {
     let mut reader = BufReader::new(reader);
@@ -1337,7 +1340,7 @@ fn copy_stream_jsonl<R: Read>(
                 &line,
                 log_file.as_ref(),
                 &terminal_lock,
-                transport_mode,
+                records,
                 intelligence.as_ref(),
                 &mut summary,
             )?;
@@ -1349,7 +1352,7 @@ fn copy_stream_jsonl<R: Read>(
             &pending,
             log_file.as_ref(),
             &terminal_lock,
-            transport_mode,
+            records,
             intelligence.as_ref(),
             &mut summary,
         )?;
@@ -1486,7 +1489,7 @@ fn run_with_jsonl(
             stdout,
             out_log,
             out_terminal,
-            transport_mode,
+            Some(transport_mode),
             out_intelligence,
         )
     });
@@ -1507,14 +1510,10 @@ fn run_with_jsonl(
         })
     } else {
         let err_intelligence = intelligence.as_ref().map(IntelligenceSupervisor::reporter);
+        // `perf trace` prints its records on stderr, bpftrace only on stdout.
+        let err_records = (transport_mode == TransportMode::Perf).then_some(transport_mode);
         thread::spawn(move || {
-            copy_stream_jsonl(
-                stderr,
-                err_log,
-                err_terminal,
-                transport_mode,
-                err_intelligence,
-            )
+            copy_stream_jsonl(stderr, err_log, err_terminal, err_records, err_intelligence)
         })
     };
 
@@ -2058,12 +2057,13 @@ pub fn main_entry() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        available_examples, build_demo_args_for_dashboard, build_generated_probe,
-        build_runtime_override, build_tracker_args_for_dashboard, ensure_embedded_demo_workspace,
-        load_config, load_demo_manifest, parse_args, repo_root_from, resolve_example_dir,
-        should_report_runtime_resolution, stream_record_for_bytes, CliArgs, DashboardOptions,
-        EmitMode, IntelligenceOptions, MonitorArgs, ParseOutcome, ResolvedRunPlan, RuntimeConfig,
-        TransportMode, DEFAULT_DASHBOARD_PORT,
+        append_log_bytes, append_stream_record, available_examples, build_demo_args_for_dashboard,
+        build_generated_probe, build_runtime_override, build_tracker_args_for_dashboard,
+        ensure_embedded_demo_workspace, load_config, load_demo_manifest, parse_args,
+        repo_root_from, resolve_example_dir, should_report_runtime_resolution,
+        stream_record_for_bytes, CliArgs, DashboardOptions, EmitMode, IntelligenceOptions,
+        MonitorArgs, ParseOutcome, ResolvedRunPlan, RuntimeConfig, TransportMode,
+        DEFAULT_DASHBOARD_PORT,
     };
     use crate::attach::{AttachBackend, AttachPlatform};
     use crate::dashboard::parse_dashboard_url;
@@ -2071,6 +2071,8 @@ mod tests {
     use ebpf_tracker_events::StreamRecord;
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+    use std::thread;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -2583,7 +2585,7 @@ mod tests {
     }
 
     #[test]
-    fn dashboard_tracker_args_force_jsonl_and_preserve_command() {
+    fn dashboard_tracker_args_preserve_options_and_command() {
         let args = build_tracker_args_for_dashboard(&super::CliArgs {
             allow_host_wide_probe: true,
             probe_file: Some("/probes/custom.bt".to_string()),
@@ -2610,9 +2612,6 @@ mod tests {
                 "--allow-host-wide-probe",
                 "--config",
                 "ebpf-tracker.toml",
-                "--log-enable",
-                "--emit",
-                "jsonl",
                 "--transport",
                 "perf",
                 "--runtime",
@@ -2625,7 +2624,7 @@ mod tests {
     }
 
     #[test]
-    fn dashboard_demo_args_force_jsonl_after_demo_subcommand() {
+    fn dashboard_demo_args_preserve_options_and_example() {
         let args = build_demo_args_for_dashboard(&super::DemoArgs {
             example_name: Some("session-io-demo".to_string()),
             list_examples: false,
@@ -2641,15 +2640,7 @@ mod tests {
 
         assert_eq!(
             args,
-            vec![
-                "demo",
-                "--log-enable",
-                "--emit",
-                "jsonl",
-                "--transport",
-                "perf",
-                "session-io-demo",
-            ]
+            vec!["demo", "--transport", "perf", "session-io-demo",]
         );
     }
 
@@ -2740,6 +2731,31 @@ mod tests {
         assert!(postcard_node_dir.join("ebpf-tracker.toml").is_file());
 
         let _ = fs::remove_dir_all(cache_root);
+    }
+
+    #[test]
+    fn program_output_never_splits_a_logged_record() {
+        let path = unique_temp_dir("ebpf-tracker-session-log");
+        let log = Arc::new(Mutex::new(
+            fs::File::create(&path).expect("log should be created"),
+        ));
+        let record = stream_record_for_bytes(b"@openat: 1\n", TransportMode::Bpftrace)
+            .expect("metric should parse");
+        let program_log = Arc::clone(&log);
+        let program = thread::spawn(move || {
+            for _ in 0..20_000 {
+                append_log_bytes(&program_log, b"text\n").expect("text should be logged");
+            }
+        });
+        for _ in 0..20_000 {
+            append_stream_record(&log, &record).expect("record should be logged");
+        }
+        program.join().expect("all text should be logged");
+
+        let log = fs::read_to_string(&path).expect("log should be readable");
+        let whole = |line: &&str| *line == "text" || line.starts_with('{') && line.ends_with('}');
+        assert_eq!(log.lines().filter(whole).count(), 40_000);
+        let _ = fs::remove_file(path);
     }
 
     #[test]

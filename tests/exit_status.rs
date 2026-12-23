@@ -87,6 +87,30 @@ fn build_output_stays_off_stdout() {
 }
 
 #[test]
+fn what_the_command_prints_is_not_read_as_a_trace_record() {
+    let printed = "10%\n@total: 7\nwrite comm=app pid=1 bytes=2\n";
+    let trace = "openat comm=app pid=1 file=/a\n@openat: 1\n";
+    let env = [("RUN_STDOUT", trace), ("RUN_STDERR", printed)];
+    let output = tracker(&["--emit", "jsonl", "/bin/true"], &env);
+    let records = String::from_utf8_lossy(&output.stdout);
+    let records = records.lines().collect::<Vec<_>>();
+    assert_eq!(records.len(), 2, "{records:#?}");
+    assert!(records[0].contains(r#""file":"/a""#), "{records:#?}");
+    assert!(records[1].contains(r#""metric":"openat""#), "{records:#?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains(printed));
+}
+
+/// `perf trace` prints its records there, unlike bpftrace.
+#[test]
+fn perf_records_are_read_from_stderr() {
+    let trace = "991.447 ( 0.021 ms): app/7 write(fd: 1, buf: 0xffff8f6f, count: 85) = 85\n";
+    let args = ["--transport", "perf", "--emit", "jsonl", "/bin/true"];
+    let output = tracker(&args, &[("RUN_STDERR", trace)]);
+    let records = String::from_utf8_lossy(&output.stdout);
+    assert!(records.contains(r#""bytes":85"#), "{output:?}");
+}
+
+#[test]
 fn build_output_stays_out_of_the_session_log() {
     // A folder of its own: two logs started in the same second share a name.
     let project = concat!(env!("CARGO_TARGET_TMPDIR"), "/session-log");
