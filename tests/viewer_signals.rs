@@ -21,6 +21,12 @@ const CLOSES: &str = r#"trap 'exit 0' INT TERM
 echo "stand-in viewer $$" >&2
 while :; do sleep 0.05; done"#;
 
+/// Is paused and goes on before it names itself, then closes in the same way.
+const CLOSES_AFTER_A_PAUSE: &str = r#"trap 'exit 0' INT TERM
+(sleep 0.3; kill -CONT $$) & kill -STOP $$
+echo "stand-in viewer $$" >&2
+while :; do sleep 0.05; done"#;
+
 const IGNORES_SIGNALS: &str = r#"trap '' INT TERM
 echo "stand-in viewer $$" >&2
 exec sleep 30"#;
@@ -36,14 +42,6 @@ fn kill(signal: i32, pid: &str) -> bool {
         .status()
         .expect("kill runs")
         .success()
-}
-
-/// Asks every 100 ms, for 10 s.
-fn wait_for<T>(mut ask: impl FnMut() -> Option<T>) -> Option<T> {
-    (0..100).find_map(|_| {
-        thread::sleep(Duration::from_millis(100));
-        ask()
-    })
 }
 
 /// Starts the CLI from a shell that first runs `setup`, sends it `signal` and
@@ -78,18 +76,19 @@ fn stop_the_cli(setup: &str, viewer: &str, signal: i32) {
 
     let cli_pid = cli.id().to_string();
     assert!(kill(signal, &cli_pid));
-    let status = wait_for(|| {
+    // Asks every 100 ms, for 10 s.
+    let status = (0..100).find_map(|_| {
+        thread::sleep(Duration::from_millis(100));
         let status = cli.try_wait().unwrap();
         if status.is_none() && viewer == IGNORES_SIGNALS {
             kill(signal, &cli_pid);
         }
         status
     });
-    let closes = viewer == CLOSES;
-    let closed = closes && wait_for(|| (!kill(0, &viewer_pid)).then_some(())).is_some();
+    let running = kill(0, &viewer_pid);
 
     // Clean up before asserting, so that a failure leaves nothing running.
-    if !closed {
+    if running {
         kill(SIGKILL, &viewer_pid);
     }
     let _ = cli.kill();
@@ -101,7 +100,11 @@ fn stop_the_cli(setup: &str, viewer: &str, signal: i32) {
         Some(signal),
         "how the CLI ended within 10 s of signal {signal}: {status:?}"
     );
-    assert_eq!(closed, closes, "signal {signal} left the viewer running");
+    let closes = [CLOSES, CLOSES_AFTER_A_PAUSE].contains(&viewer);
+    assert!(
+        !(closes && running),
+        "the viewer was still running when signal {signal} had ended the CLI"
+    );
 }
 
 #[test]
@@ -112,6 +115,11 @@ fn sigint_closes_the_viewer_and_ends_the_cli() {
 #[test]
 fn sigterm_closes_the_viewer_and_ends_the_cli() {
     stop_the_cli("", CLOSES, SIGTERM);
+}
+
+#[test]
+fn a_signal_closes_a_viewer_that_was_paused() {
+    stop_the_cli("", CLOSES_AFTER_A_PAUSE, SIGTERM);
 }
 
 /// A script starts a background command with SIGINT ignored.

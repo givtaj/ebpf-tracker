@@ -191,19 +191,12 @@ pub fn spawn_viewer(command: &mut Command) -> io::Result<Child> {
 /// passed on to it, this process then ends by that signal and this function
 /// does not return.
 pub fn wait_for_viewer(viewer: &mut Child) -> io::Result<ExitStatus> {
+    let status = viewer.wait();
+    // Directly after `wait`, which frees the viewer's process ID, so that no
+    // signal goes to a process that gets the same ID later.
     #[cfg(unix)]
-    {
-        // `WNOWAIT` keeps the process ID the viewer's own until no handler can
-        // signal it any more: `wait` below, which frees it, is only reached if
-        // no stop signal came before `ENDED` was set.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        let options = libc::WEXITED | libc::WNOWAIT;
-        while unsafe { libc::waitid(libc::P_PID, viewer.id(), &mut info, options) } == -1
-            && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
-        {}
-        viewer_ended();
-    }
-    viewer.wait()
+    viewer_ended();
+    status
 }
 
 fn cache_root_candidates() -> Vec<PathBuf> {
