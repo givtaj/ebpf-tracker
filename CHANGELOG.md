@@ -13,6 +13,7 @@ This file tracks notable repo changes in progress on this branch.
 ### Changed
 
 - `ebpf-tracker` now exits 125 for the errors it reports itself, where it used to exit 1, so a script can tell a failed tracer from a failed command. This includes Docker that is not running, an image that cannot be built, a viewer that fails, and errors in the container that used to end with 2 or with bpftrace's own status. **A script that checks for 1 has to change.** `ebpf-tracker` still ends with 1 when Docker refuses to start the container after the build, and with `--transport perf` the status is still the one that `perf trace` returns. The traced command's exit status passes through as before. [Exit status](docs/cli.md#exit-status)
+- The viewer answers only requests made to its own address: `localhost`, an IP address or the name given with `--host`. Under any other name it returns 403, so open a viewer on another machine by that machine's IP address. In a browser, only the viewer's own page can control a replay. [Bind and browser behavior](crates/ebpf-tracker-viewer/README.md#bind-and-browser-behavior)
 - The tracing image is built in a step of its own before the command starts. Its output goes to `stderr` and is no longer in the session log. When the build fails, no session log is written.
 - An unknown option before the command is now an error that names it, with exit status 125. Before, `ebpf-tracker` took it for the command, built the image and ended with 127.
 

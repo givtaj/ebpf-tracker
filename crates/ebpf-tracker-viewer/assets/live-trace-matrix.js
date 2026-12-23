@@ -3,6 +3,7 @@
 const { createHash } = require("crypto");
 const fs = require("fs");
 const http = require("http");
+const net = require("net");
 const path = require("path");
 const { spawn } = require("child_process");
 
@@ -62,7 +63,7 @@ async function main() {
     return;
   }
 
-  const server = http.createServer((req, res) => routeRequest(req, res, state));
+  const server = createServer(state, options.host);
 
   const announceListening = () => {
     const address = server.address();
@@ -1104,6 +1105,22 @@ function loadLibraryEntry(state, entryId) {
   return { ok: true, entryId: entry.id, title: entry.title };
 }
 
+// Answers only requests made to this viewer's own address: localhost, an IP
+// address or the name given with --host. Any port will do, because a forwarded
+// port can have another number.
+function createServer(state, host) {
+  const ownName = String(host).toLowerCase();
+  return http.createServer((req, res) => {
+    const name = (req.headers.host || "").toLowerCase().replace(/:\d+$/, "");
+    if (name === "localhost" || name === ownName || net.isIP(name.replace(/^\[|\]$/g, ""))) {
+      routeRequest(req, res, state);
+      return;
+    }
+    res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+    res.end("This viewer answers only to its own address: localhost, an IP address or the name given with --host.\n");
+  });
+}
+
 function routeRequest(req, res, state) {
   if (req.url === "/") {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
@@ -1131,6 +1148,13 @@ function routeRequest(req, res, state) {
   }
 
   if (req.url === "/control" && req.method === "POST") {
+    // A browser names the page that a request comes from: in Sec-Fetch-Site on
+    // this machine or over HTTPS, otherwise in Origin. A script sends neither.
+    const { host, origin, "sec-fetch-site": site } = req.headers;
+    if (site ? site !== "same-origin" : origin && origin !== `http://${host}`) {
+      respondJson(res, 403, { ok: false, message: "only the viewer's own page can control a replay" });
+      return;
+    }
     let body = "";
     req.on("data", (chunk) => {
       body += chunk.toString("utf8");
@@ -3902,5 +3926,5 @@ function traceReader(report) {
 module.exports = {
   createState, handleTraceRecord, buildSnapshot, clearTraceState, openOutcome,
   renderHtml, analyzeCapture, summarize, parseCapture, beginSource, buildSessionMap,
-  loadLibraryEntry
+  loadLibraryEntry, createServer
 };
