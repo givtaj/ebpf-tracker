@@ -1,0 +1,52 @@
+# Temporary: measures where a traced program's output goes in live mode.
+# Runs only for pushes to this one branch.
+name: Live output check
+
+on:
+  push:
+    branches: [check/live-program-output]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    # The same host as the strict Linux release gate in ci.yml.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Show the host
+        run: |
+          uname -a
+          docker info --format '{{.OSType}}/{{.Architecture}} {{.KernelVersion}} Docker {{.ServerVersion}}'
+          docker compose version
+
+      - name: Build the tracer
+        run: cargo build --locked --bin ebpf-tracker
+
+      - name: Measure the streams and the skipped count
+        run: python3 -u scripts/live-output-check.py
+
+      - name: Keep the raw streams
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: live-output
+          path: target/live-output/
+          if-no-files-found: ignore
+          retention-days: 14

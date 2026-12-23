@@ -9,6 +9,7 @@ This file tracks notable repo changes in progress on this branch.
 - Add an Apple Silicon macOS CLI archive (`aarch64-apple-darwin`) to the
   release workflow. GitHub's arm64 macOS runner builds it, and the release
   asset check requires it.
+- Add a temporary workflow, on its own branch only, that measures where a traced program's output goes in live mode.
 
 ### Removed
 

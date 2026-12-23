@@ -12,6 +12,10 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ## Active
 
+### Program output in live mode
+
+- 2026-12-23 | Task: Measure on native Linux whether a traced program's own output reaches the tracer's stdout in live mode, where the viewer would count it as skipped lines | Owner: Claude | Status: measured by a temporary workflow on the branch `check/live-program-output` | Output: `scripts/live-output-check.py`, `.github/workflows/live-output-check.yml`
+
 ### Focused Alpha Release
 
 - 2026-10-26 | Task: Align the alpha with the user's clarified target: a Linux Docker Axum server, using Roots as the reference application | Owner: Codex | Status: superseded by the 2026-10-28 authorized same-container launcher decision; Roots remains unchanged | Output: Roots source audit and revised `docs/alpha-scope.md`
