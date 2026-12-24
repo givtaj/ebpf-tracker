@@ -1,8 +1,12 @@
 use std::path::Path;
 use std::process::Command;
+use std::sync::OnceLock;
 
 use crate::runtime::{configure_runtime_command, RuntimeProfile};
-use crate::{interactive_pty_enabled, EmitMode, TransportMode, INTERACTIVE_PTY_ENV_NAME};
+use crate::{
+    current_timestamp_millis, interactive_pty_enabled, EmitMode, TransportMode,
+    INTERACTIVE_PTY_ENV_NAME,
+};
 
 const COMPOSE_SERVICE: &str = "bpftrace";
 
@@ -48,6 +52,16 @@ pub(crate) fn build_image_command(
     command
 }
 
+/// Names the one container that this process runs, so that it can be removed.
+/// Several machines can share a Docker host, so a process ID is not enough.
+pub(crate) fn container_name() -> &'static str {
+    static NAME: OnceLock<String> = OnceLock::new();
+    NAME.get_or_init(|| {
+        let (pid, now) = (std::process::id(), current_timestamp_millis());
+        format!("ebpf-tracker-{pid}-{now}")
+    })
+}
+
 pub(crate) fn build_compose_command(config: ComposeRunConfig<'_>) -> Command {
     let mut command = compose_command(
         config.compose_file,
@@ -55,7 +69,7 @@ pub(crate) fn build_compose_command(config: ComposeRunConfig<'_>) -> Command {
         config.project_dir,
     );
 
-    command.arg("run").arg("--rm");
+    command.args(["run", "--rm", "--name", container_name()]);
     command.arg("-e").arg(format!(
         "EBPF_TRACKER_TRANSPORT={}",
         config.transport_mode.as_str()
@@ -94,7 +108,7 @@ pub(crate) fn build_compose_command(config: ComposeRunConfig<'_>) -> Command {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_compose_command, ComposeRunConfig};
+    use super::{build_compose_command, container_name, ComposeRunConfig};
     use crate::{
         runtime::{container_cargo_home_dir, container_cargo_target_dir, RuntimeProfile},
         EmitMode, TransportMode,
@@ -133,6 +147,8 @@ mod tests {
                 "/tmp/docker-compose.override.yml".to_string(),
                 "run".to_string(),
                 "--rm".to_string(),
+                "--name".to_string(),
+                container_name().to_string(),
                 "-e".to_string(),
                 "EBPF_TRACKER_TRANSPORT=bpftrace".to_string(),
                 "-e".to_string(),

@@ -201,6 +201,18 @@ The binary must be runnable inside the Linux tracing runtime. On macOS, build
 for Linux in a compatible container or remote Linux host before using this
 direct-binary path.
 
+### Stopping A Run
+
+A SIGINT or SIGTERM to `ebpf-tracker` stops your command too, also with
+`--dashboard`. The command ends with its container: it gets no signal of its own
+and cannot clean up. `ebpf-tracker` waits for that and then ends by the same
+signal, which a shell shows as 130 or 143.
+
+Ctrl-C in a terminal does the same. If Docker does not answer, press it again to
+end `ebpf-tracker` at once. There is one exception: when the trace goes to the
+terminal itself, without `--dashboard`, `--emit jsonl` or `--log-enable`, Docker
+passes Ctrl-C to your command.
+
 ### Exit Status
 
 `ebpf-tracker` ends with your command's own exit status, or with 125 when the
@@ -232,12 +244,17 @@ The number alone cannot settle these cases, so read `stderr`:
   reports that as 1.
 - With `--transport perf`, the status is the one that `perf trace` returns, not
   your command's.
+- A tracker that crashes ends with 101, as other Rust programs do.
 
-`replay`, `see` and `--dashboard` open the viewer, and their status is about the
-viewer: 125 when it fails. They report neither your command's status nor a
-failed trace. When your command or the trace fails, the page shows **Capture
-stopped**, with the tracker's messages under **Live diagnostics**. The other
-subcommands also use 125 for their own errors.
+`replay`, `see`, `--dashboard` and `cargo viewer` open the viewer, and their
+status is about the viewer: 125 when it fails. They report neither your
+command's status nor a failed trace. When your command or the trace fails, the
+page shows **Capture stopped**, with the tracker's messages under **Live
+diagnostics**.
+
+The other subcommands also use 125 for their own errors. When a trace that
+`attach` started fails, `ebpf-tracker` ends with the highest status of its
+`kubectl` commands, for example 1.
 
 ### Workload Scoping
 

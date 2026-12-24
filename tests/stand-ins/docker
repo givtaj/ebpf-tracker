@@ -1,13 +1,25 @@
 #!/bin/sh
-# Stand-in for Docker in tests/exit_status.rs. A build ends with $BUILD_STATUS.
+# Stand-in for Docker in the tests. A build ends with $BUILD_STATUS.
 # A run starts the traced command, which prints $RUN_STDOUT and $RUN_STDERR and
 # ends with $RUN_STATUS. As with the real one, `run --build` starts nothing when
 # the image cannot be built.
+#
+# With $CONTAINERS, a folder, the command goes on until `docker rm`. A file
+# there has the container's name and holds the command's process ID. As with the
+# real client, a signal ends `docker compose run` but not the container.
 #
 # With $RUN_SCREEN, the command goes on until that file shows $RUN_STDERR. After
 # 10 s it gives up and ends with 1.
 echo "stand-in: $PROJECT_DIR: docker $*" >&2
 case " $* " in
+  " rm --force "*)
+    [ -z "${RM_HANGS:-}" ] || exec /bin/sleep 20
+    [ -f "$CONTAINERS/$3" ] || exit 1
+    read -r command <"$CONTAINERS/$3"
+    kill -9 "$command"
+    while kill -0 "$command" 2>/dev/null; do /bin/sleep 0.01; done
+    exit
+    ;;
   *" build "* | *" --build "*)
     echo 'stand-in: building'
     [ "${BUILD_STATUS:-0}" -eq 0 ] || exit "${BUILD_STATUS}"
@@ -26,6 +38,18 @@ case " $* " in
         /bin/sleep 0.1
       done
     fi
-    exit "${RUN_STATUS:-0}"
+    [ -n "${CONTAINERS:-}" ] || exit "${RUN_STATUS:-0}"
+    name=unnamed
+    for arg; do
+      [ "${last:-}" != --name ] || name=$arg
+      last=$arg
+    done
+    trap 'exit 130' INT TERM
+    /bin/sleep "${CREATE_SECONDS:-0}"
+    # A signal to the CLI's process group does not reach a container.
+    (trap '' INT TERM; exec /bin/sleep 20) </dev/null >/dev/null 2>&1 &
+    echo "$!" >"$CONTAINERS/$name"
+    wait "$!"
+    exit 137
     ;;
 esac

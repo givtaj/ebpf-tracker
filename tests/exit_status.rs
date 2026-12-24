@@ -66,6 +66,12 @@ fn wrong_usage_and_configuration_exit_125() {
 fn missing_docker_exits_125() {
     let output = tracker(&["/bin/true"], &[("PATH", "")]);
     assert_eq!(output.status.code(), Some(125), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("failed to run docker compose: "),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("Usage:"), "only the reason: {stderr}");
 }
 
 #[test]

@@ -72,7 +72,7 @@ fn main() {
         }
         Err(message) => {
             notice!("ebpf-tracker-agent: {message}");
-            2
+            125
         }
     };
     std::process::exit(code);
