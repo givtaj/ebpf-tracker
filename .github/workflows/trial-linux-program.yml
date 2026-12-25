@@ -22,7 +22,7 @@ jobs:
             expected: refused
           - where: Debian 12
             container: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
-            expected: passed
+            expected: refused
           - where: Debian 12 with the stack check
             container: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
             flag: -fstack-protector-strong
@@ -53,14 +53,14 @@ jobs:
           objdump -T "${program}" | grep __stack_chk_fail || echo "no stack check"
 
       # The lines come out of release.yml itself, so this tries the real check.
-      - name: Run the release workflow's glibc check on it
+      - name: Run the release workflow's check on it
         shell: bash
         run: |
           set -euo pipefail
-          awk '/- name: Refuse a Linux program/ {found = 1} found && /^$/ {exit} found && /^          / {print substr($0, 11)}' .github/workflows/release.yml \
+          awk '/- name: Check the Linux program/ {found = 1} found && /^$/ {exit} found && /^          / {print substr($0, 11)}' .github/workflows/release.yml \
             | sed 's/[$][{][{] matrix\.target [}][}]/x86_64-unknown-linux-gnu/' > check.sh
           cat check.sh
-          [[ "$(wc -l < check.sh)" -eq 4 ]]
+          [[ "$(wc -l < check.sh)" -eq 6 ]]
           if bash check.sh; then result=passed; else result=refused; fi
           echo "the check: ${result}"
           [[ "${result}" == "${{ matrix.expected }}" ]]

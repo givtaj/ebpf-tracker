@@ -77,6 +77,9 @@ jobs:
     container: ${{ matrix.container }}
     needs: validate
     timeout-minutes: 30
+    env:
+      # Ubuntu's C compiler adds this stack check by itself, Debian's does not.
+      CFLAGS_x86_64_unknown_linux_gnu: -fstack-protector-strong
     strategy:
       fail-fast: false
       matrix:
@@ -105,17 +108,16 @@ jobs:
           shared-key: release-${{ matrix.target }}
 
       - name: Build release binary
-        env:
-          # Ubuntu's C compiler adds this stack check by itself, Debian's does not.
-          CFLAGS_x86_64_unknown_linux_gnu: -fstack-protector-strong
         run: cargo build --locked --release --bin ebpf-tracker --target ${{ matrix.target }}
 
-      - name: Refuse a Linux program that asks for a glibc newer than 2.34
+      - name: Check the Linux program's stack check and the glibc it asks for
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
-          newest="$(objdump -T "target/${{ matrix.target }}/release/ebpf-tracker" | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1)"
+          names="$(objdump -T "target/${{ matrix.target }}/release/ebpf-tracker")"
+          grep __stack_chk_fail <<< "${names}"
+          newest="$(grep -o 'GLIBC_[0-9.]*' <<< "${names}" | sort -V | tail -1)"
           echo "newest version it asks for: ${newest}"
           [[ "$(printf '%s\n' "${newest}" GLIBC_2.34 | sort -V | tail -1)" == GLIBC_2.34 ]]
 
