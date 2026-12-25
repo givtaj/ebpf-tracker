@@ -19,27 +19,28 @@ permissions:
 jobs:
   catalog:
     name: Axum catalog capture on native amd64
-    # Native Ubuntu 22.04 hosts avoid the known Ubuntu 24.04 Azure regression.
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
     timeout-minutes: 45
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       # The runner's own Python 3 and rootful Docker on /var/run/docker.sock are all capture.py needs.
       - name: Collect two sessions
-        run: python3 examples/axum-catalog/capture.py "$RUNNER_TEMP/catalog"
+        run: |
+          uname -a
+          python3 examples/axum-catalog/capture.py "$RUNNER_TEMP/catalog"
 
       - name: Verify both saved sessions offline
         run: python3 examples/axum-catalog/capture.py --verify-only "$RUNNER_TEMP/catalog"
 
       - name: Preserve catalog evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: catalog-example-evidence
           path: ${{ runner.temp }}/catalog

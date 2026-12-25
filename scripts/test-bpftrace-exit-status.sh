@@ -78,7 +78,7 @@ FIXTURE_KERNEL_RELEASE=7.0.0-1017-azure run_case 'known-bad kernel fails before 
   printf 'test-bpftrace-exit-status: FAIL: known-bad kernel reached mount, tracer or workload\n' >&2
   exit 1
 }
-for expected in '7.0.0-1017-azure' 'workload was not started' 'ubuntu-22.04' 'https://github.com/actions/runner-images/issues/15003'; do
+for expected in '7.0.0-1017-azure' 'workload was not started' 'ubuntu-26.04' 'https://github.com/actions/runner-images/issues/15003'; do
   grep -Fq "${expected}" "${tmp_root}/stderr" || {
     printf 'test-bpftrace-exit-status: FAIL: known-bad kernel diagnostic missing %s\n' "${expected}" >&2
     exit 1

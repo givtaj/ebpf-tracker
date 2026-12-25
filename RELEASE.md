@@ -36,6 +36,9 @@ tag, workflow and downloaded-artifact results in [alpha validation](./docs/alpha
 3. Confirm example docs still point to runnable commands in [examples/README.md](./examples/README.md).
 4. Verify GitHub private vulnerability reporting or the documented security contact is available.
 5. Verify the worktree contains only intentional release edits.
+6. Look at the newer releases of the actions that the workflows name by commit,
+   and at the image that builds the Linux CLI. GitHub sends no security warnings
+   for actions named by commit.
 
 ## Required Verification
 
@@ -80,8 +83,8 @@ bash scripts/in-container-smoke.sh \
 Both architecture gates are mandatory for alpha.7. Each runtime package must
 be built on Bookworm, installed in a clean image without Cargo, and pass live
 capture and offline replay, including the missing-file HTTP failure, kernel
-`ENOENT` result and successful-open control. CI uses native `ubuntu-22.04` amd64 and
-`ubuntu-22.04-arm` arm64 runners. Publication waits for both; do not replace a
+`ENOENT` result and successful-open control. CI uses native `ubuntu-26.04` amd64 and
+`ubuntu-26.04-arm` arm64 runners. Publication waits for both; do not replace a
 missing or failed native gate with an emulated run.
 
 Other focused checks remain available for maintainers:

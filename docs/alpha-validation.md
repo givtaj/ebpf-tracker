@@ -376,7 +376,7 @@ gate rejected missing application events. Bounded diagnostics showed that
 process-tree membership remained correct while syscall callbacks disappeared.
 This matches the confirmed Ubuntu 24.04 Azure kernel regression in
 [actions/runner-images#15003](https://github.com/actions/runner-images/issues/15003).
-The release gates now use the recommended Ubuntu 22.04 runner, and both the
+The release gates then used the recommended Ubuntu 22.04 runner, and both the
 native agent and managed command runtime reject the known-bad
 `7.0.0-1017-azure` kernel before starting a workload. Temporary diagnostics were
 removed; primary-process startup and fast-exit capture assertions remain.
