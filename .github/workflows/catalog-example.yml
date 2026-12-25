@@ -1,17 +1,9 @@
 name: Catalog example
 
 on:
-  pull_request:
-    paths:
-      - examples/axum-catalog/**
-      - .github/workflows/catalog-example.yml
   push:
     branches:
-      - main
-    paths:
-      - examples/axum-catalog/**
-      - .github/workflows/catalog-example.yml
-  workflow_dispatch:
+      - try-newer-linux-runners
 
 permissions:
   contents: read
@@ -20,7 +12,6 @@ jobs:
   catalog:
     name: Axum catalog capture on native amd64
     runs-on: ubuntu-26.04
-    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
     timeout-minutes: 45
 
     steps:

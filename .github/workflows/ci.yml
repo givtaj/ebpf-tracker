@@ -51,7 +51,6 @@ jobs:
     name: Bookworm runtime package and Axum/PostgreSQL acceptance (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     needs: test
-    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -197,7 +196,6 @@ jobs:
     name: strict Linux release gate
     runs-on: ubuntu-26.04
     needs: test
-    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     timeout-minutes: 60
 
     steps:

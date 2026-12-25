@@ -1,0 +1,41 @@
+name: Trial of the Linux program
+
+on:
+  push:
+    branches:
+      - try-newer-linux-runners
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: built on ${{ matrix.runner }} ${{ matrix.container }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+          - runner: ubuntu-26.04
+          - runner: ubuntu-26.04
+            container: rust:1-bookworm
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master of 2026-12-10
+        with:
+          toolchain: stable
+
+      - name: Build the Linux program and name the glibc versions it asks for
+        shell: bash
+        run: |
+          cargo build --locked --release --bin ebpf-tracker
+          getconf GNU_LIBC_VERSION
+          objdump -T target/release/ebpf-tracker | grep -o 'GLIBC_[0-9.]*' | sort -V | uniq -c
+          objdump -T target/release/ebpf-tracker | grep 'GLIBC_2\.3[5-9]\|GLIBC_2\.4' || echo "nothing newer than 2.34"
