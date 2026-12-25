@@ -14,18 +14,16 @@ permissions:
   contents: read
 
 jobs:
-  # Live gates use native Ubuntu 22.04 hosts while actions/runner-images#15003 affects 24.04.
-  # Build the host CLI on the same baseline for its glibc compatibility.
   validate:
     name: verify Linux release and tracer runtime
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     outputs:
       release_tag: ${{ steps.version.outputs.release_tag }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Resolve and validate release version
         id: version
@@ -43,15 +41,16 @@ jobs:
           printf 'release_tag=%s\n' "${release_tag}" >> "${GITHUB_OUTPUT}"
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master of 2026-12-10
         with:
+          toolchain: stable
           components: rustfmt
 
       - name: Cache cargo
-        uses: swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Install Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           package-manager-cache: false
@@ -73,13 +72,16 @@ jobs:
   build:
     name: build (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
+    # Built on Ubuntu 26.04 itself, the Linux program asks for glibc 2.39. Built on Debian 12, it asks for 2.34.
+    container: ${{ matrix.container }}
     needs: validate
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-22.04
+          - runner: ubuntu-26.04
+            container: rust:1-bookworm
             target: x86_64-unknown-linux-gnu
           - runner: macos-15-intel
             target: x86_64-apple-darwin
@@ -88,15 +90,16 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master of 2026-12-10
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
 
       - name: Cache cargo
-        uses: swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: release-${{ matrix.target }}
 
@@ -130,7 +133,7 @@ jobs:
           COPYFILE_DISABLE=1 tar -czf "${archive_name}" -C dist "${package_name}"
 
       - name: Upload archive
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ebpf-tracker-${{ needs.validate.outputs.release_tag }}-${{ matrix.target }}
           path: dist/ebpf-tracker-${{ needs.validate.outputs.release_tag }}-${{ matrix.target }}.tar.gz
@@ -146,14 +149,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-22.04
+          - runner: ubuntu-26.04
             arch: amd64
-          - runner: ubuntu-22.04-arm
+          - runner: ubuntu-26.04-arm
             arch: arm64
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Require a native host and Docker engine
         env:
@@ -195,10 +198,12 @@ jobs:
             --output-dir "${RUNNER_TEMP}/runtime-package-evidence"
 
       - name: Install Rust for the replay CLI
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master of 2026-12-10
+        with:
+          toolchain: stable
 
       - name: Install Node for offline replay
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           package-manager-cache: false
@@ -210,7 +215,7 @@ jobs:
 
       - name: Retain runtime acceptance evidence
         if: ${{ always() }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: runtime-package-evidence-${{ needs.validate.outputs.release_tag }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/runtime-package-evidence
@@ -218,7 +223,7 @@ jobs:
           retention-days: 7
 
       - name: Upload verified runtime package
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: runtime-package-${{ needs.validate.outputs.release_tag }}-${{ matrix.arch }}
           path: |
@@ -229,7 +234,7 @@ jobs:
 
   assemble:
     name: verify and assemble release assets
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     needs: [validate, build, runtime-package]
     timeout-minutes: 50
 
@@ -237,21 +242,23 @@ jobs:
       # Keep the build runner's original CARGO_MANIFEST_DIR absent so the
       # downloaded binary must use its embedded runtime, demos, and viewer.
       - name: Checkout acceptance scripts at an alternate path
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: release-source
 
       - name: Install Rust for demo cleanup
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master of 2026-12-10
+        with:
+          toolchain: stable
 
       - name: Install Node for offline replay
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           package-manager-cache: false
 
       - name: Download platform archives
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ebpf-tracker-${{ needs.validate.outputs.release_tag }}-*
           path: dist
@@ -263,7 +270,7 @@ jobs:
         run: bash release-source/scripts/verify-release-artifacts.sh --dist dist --tag "${RELEASE_TAG}" --write-checksums
 
       - name: Download both verified runtime packages without merging manifests
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: runtime-package-${{ needs.validate.outputs.release_tag }}-*
           path: runtime-artifacts
@@ -308,7 +315,7 @@ jobs:
             --expected-version "${RELEASE_TAG#v}"
 
       - name: Upload verified release assets
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets-${{ needs.validate.outputs.release_tag }}
           path: |
@@ -321,7 +328,7 @@ jobs:
 
   release:
     name: publish GitHub release
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     needs: [validate, assemble]
     if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     timeout-minutes: 10
@@ -330,16 +337,16 @@ jobs:
 
     steps:
       - name: Checkout release notes
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download verified release assets
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: release-assets-${{ needs.validate.outputs.release_tag }}
           path: dist
 
       - name: Publish release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           files: |
             dist/ebpf-tracker-${{ needs.validate.outputs.release_tag }}-*.tar.gz

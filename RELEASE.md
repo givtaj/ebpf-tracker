@@ -80,8 +80,8 @@ bash scripts/in-container-smoke.sh \
 Both architecture gates are mandatory for alpha.7. Each runtime package must
 be built on Bookworm, installed in a clean image without Cargo, and pass live
 capture and offline replay, including the missing-file HTTP failure, kernel
-`ENOENT` result and successful-open control. CI uses native `ubuntu-22.04` amd64 and
-`ubuntu-22.04-arm` arm64 runners. Publication waits for both; do not replace a
+`ENOENT` result and successful-open control. CI uses native `ubuntu-26.04` amd64 and
+`ubuntu-26.04-arm` arm64 runners. Publication waits for both; do not replace a
 missing or failed native gate with an emulated run.
 
 Other focused checks remain available for maintainers:

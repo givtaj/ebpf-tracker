@@ -164,6 +164,7 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ### Workflow And Project Hygiene
 
+- 2026-12-25 | Task: Move the live checks and the release to Ubuntu 26.04 machines before GitHub ends the Ubuntu 22.04 ones, and pin every outside action to a full commit | Owner: Claude | Status: completed. Written on 2026-12-25 at 08:32 CET. On a trial branch with these workflow files and every live check switched on, all of them had passed on GitHub's `ubuntu-26.04` and `ubuntu-26.04-arm` machines, and so had the release workflow without its publishing job, which runs only for a version tag. The changed wrapper test had failed on the wrapper of `01ffafc`. | Output: `.github/workflows/`, `scripts/run-bpftrace-wrap.sh`, `scripts/test-bpftrace-exit-status.sh`, `RELEASE.md`, `docs/alpha-scope.md`, `docs/in-container.md`, `CHANGELOG.md`
 - 2026-03-25 | Task: Add task tracking workflow and root task log | Owner: Codex | Status: completed | Output: `AGENT.md`, `TASKLOG.md`
 - 2026-03-25 | Task: Reorganize `TASKLOG.md` into related categories for easier scanning | Owner: Codex | Status: completed | Output: `TASKLOG.md`
 - 2026-03-25 | Task: Review worktree and commit ready changes with selective staging | Agent: Kepler | Status: completed | Output: `3a2a22e`, `AGENT.md`, `TASKLOG.md`, `subagents/meridian-docs-audit.md`, `subagents/initiative-completion-audit.md`
