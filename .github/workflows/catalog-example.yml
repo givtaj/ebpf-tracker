@@ -31,7 +31,9 @@ jobs:
 
       # The runner's own Python 3 and rootful Docker on /var/run/docker.sock are all capture.py needs.
       - name: Collect two sessions
-        run: python3 examples/axum-catalog/capture.py "$RUNNER_TEMP/catalog"
+        run: |
+          uname -a
+          python3 examples/axum-catalog/capture.py "$RUNNER_TEMP/catalog"
 
       - name: Verify both saved sessions offline
         run: python3 examples/axum-catalog/capture.py --verify-only "$RUNNER_TEMP/catalog"

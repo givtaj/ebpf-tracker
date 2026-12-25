@@ -36,6 +36,9 @@ tag, workflow and downloaded-artifact results in [alpha validation](./docs/alpha
 3. Confirm example docs still point to runnable commands in [examples/README.md](./examples/README.md).
 4. Verify GitHub private vulnerability reporting or the documented security contact is available.
 5. Verify the worktree contains only intentional release edits.
+6. Look at the newer releases of the actions that the workflows name by commit,
+   and at the image that builds the Linux CLI. GitHub sends no security warnings
+   for actions named by commit.
 
 ## Required Verification
 
