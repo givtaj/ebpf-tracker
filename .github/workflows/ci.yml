@@ -219,6 +219,7 @@ jobs:
 
       - name: Run strict Linux release gate
         run: |
+          uname -a
           bash scripts/release-check.sh \
             --with-runtime-smoke \
             --with-demo-smoke \

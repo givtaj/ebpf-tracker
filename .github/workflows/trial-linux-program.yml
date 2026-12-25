@@ -10,18 +10,23 @@ permissions:
 
 jobs:
   build:
-    name: built on ${{ matrix.runner }} ${{ matrix.container }}
-    runs-on: ${{ matrix.runner }}
+    name: built on ${{ matrix.where }}
+    runs-on: ubuntu-26.04
     container: ${{ matrix.container }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-22.04
-          - runner: ubuntu-26.04
-          - runner: ubuntu-26.04
-            container: rust:1-bookworm
+          - where: Ubuntu 26.04
+            expected: refused
+          - where: Debian 12
+            container: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
+            expected: passed
+          - where: Debian 12 with the stack check
+            container: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
+            flag: -fstack-protector-strong
+            expected: passed
 
     steps:
       - name: Checkout
@@ -32,10 +37,30 @@ jobs:
         with:
           toolchain: stable
 
-      - name: Build the Linux program and name the glibc versions it asks for
+      - name: Build the Linux program and name what it asks for
+        shell: bash
+        env:
+          CFLAGS_x86_64_unknown_linux_gnu: ${{ matrix.flag }}
+        run: |
+          set -euo pipefail
+          uname -a
+          getconf GNU_LIBC_VERSION
+          gcc --version | head -1
+          gcc -Q --help=common | grep -- '-fstack-protector-strong ' || true
+          cargo build --locked --release --bin ebpf-tracker --target x86_64-unknown-linux-gnu
+          program=target/x86_64-unknown-linux-gnu/release/ebpf-tracker
+          objdump -p "${program}" | grep NEEDED
+          objdump -T "${program}" | grep __stack_chk_fail || echo "no stack check"
+
+      # The lines come out of release.yml itself, so this tries the real check.
+      - name: Run the release workflow's glibc check on it
         shell: bash
         run: |
-          cargo build --locked --release --bin ebpf-tracker
-          getconf GNU_LIBC_VERSION
-          objdump -T target/release/ebpf-tracker | grep -o 'GLIBC_[0-9.]*' | sort -V | uniq -c
-          objdump -T target/release/ebpf-tracker | grep 'GLIBC_2\.3[5-9]\|GLIBC_2\.4' || echo "nothing newer than 2.34"
+          set -euo pipefail
+          awk '/- name: Refuse a Linux program/ {found = 1} found && /^$/ {exit} found && /^          / {print substr($0, 11)}' .github/workflows/release.yml \
+            | sed 's/[$][{][{] matrix\.target [}][}]/x86_64-unknown-linux-gnu/' > check.sh
+          cat check.sh
+          [[ "$(wc -l < check.sh)" -eq 4 ]]
+          if bash check.sh; then result=passed; else result=refused; fi
+          echo "the check: ${result}"
+          [[ "${result}" == "${{ matrix.expected }}" ]]
