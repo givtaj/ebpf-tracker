@@ -24,7 +24,7 @@ The host kernel `7.0.0-1017-azure` is rejected because an
 [upstream regression](https://github.com/actions/runner-images/issues/15003)
 silently drops syscall events outside one CPU. Changing the container image
 does not fix its host kernel. Use a fixed Linux host. Native release gates use
-GitHub Actions `ubuntu-22.04` for amd64 and `ubuntu-22.04-arm` for arm64, with
+GitHub Actions `ubuntu-26.04` for amd64 and `ubuntu-26.04-arm` for arm64, with
 the same full capture assertions.
 
 ## Obtain the package

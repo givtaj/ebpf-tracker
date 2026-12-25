@@ -27,7 +27,7 @@ to an already-running API or stop collection independently of the server.
   startup; missing tracing support is an error, not a silently empty capture.
 - The known-bad `7.0.0-1017-azure` host kernel is rejected; see
   [the upstream regression](https://github.com/actions/runner-images/issues/15003).
-  Live release gates use native Ubuntu 22.04 runners for each architecture.
+  Live release gates use native Ubuntu 26.04 runners for each architecture.
 - An existing non-root application user, with UID/GID/groups and capabilities
   managed by the launcher. The image's default Docker user remains root for
   the collector; healthcheck and exec identity must be handled explicitly.
