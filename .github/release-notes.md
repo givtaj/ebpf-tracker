@@ -1,8 +1,9 @@
 Alpha.8 adds a native download for Apple Silicon Macs. **Update if you open
 traces in the viewer:** it answers only requests made to its own address.
-**Three changes can break a script:** the tracker's own failures end with 125
-in place of 1, an unknown option before the command is an error, and the output
-of the image build is no longer in the session log.
+**Check your scripts:** the tracker's own failures end with 125 in place of 1,
+an unknown option before the command is an error, the output of the image build
+is no longer in the session log, and the viewer returns 403 when a script asks
+for it by another name.
 
 - **125 when the tracker fails.** `ebpf-tracker` used to end with 1 for the
   errors it reports itself, and with 2 or bpftrace's own status for errors in
@@ -59,8 +60,11 @@ one without a checkout or Docker. From inside a freshly extracted archive, use
 | Collect inside a Bookworm app image | Native Linux arm64 | `ebpf-tracker-runtime_0.2.0-alpha.8_arm64.deb` |
 
 Verify the chosen asset against the release's `SHA256SUMS` file before
-extracting or installing it. A native host CLI for other architectures can be built from
-the tagged source. [Host CLI installation](https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.8/docs/cli.md#install)
+extracting or installing it. If a browser downloaded the archive on a Mac,
+macOS refuses to start the program. After the digest matches, run
+`xattr -d com.apple.quarantine ebpf-tracker` in the extracted directory.
+A native host CLI for other architectures can be built from the tagged source.
+[Host CLI installation](https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.8/docs/cli.md#install)
 
 ## Collect a trace
 

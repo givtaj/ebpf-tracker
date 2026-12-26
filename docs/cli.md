@@ -79,6 +79,10 @@ directory, and run `./ebpf-tracker --version`. It should print
 `ebpf-tracker 0.2.0-alpha.8`. You can run `./ebpf-tracker replay --example`
 there or place the executable in a directory on your PATH.
 
+If a browser downloaded the archive on a Mac, macOS refuses to start the
+program. After the digest matches, run
+`xattr -d com.apple.quarantine ebpf-tracker` in the extracted directory.
+
 To build from a reviewed local checkout:
 
 ```bash
@@ -342,7 +346,9 @@ The command then ends by that signal, which a shell shows as 130 or 143.
 
 Drag across the timeline to filter a time range, or use **Select range** with
 the keyboard. Select **Compare** to compare addresses and byte counts with
-another file. For a self-contained copy, [export an HTML report](../crates/ebpf-tracker-viewer/README.md#standalone-html-report).
+another file. From a source checkout, you can also
+[export an HTML report](../crates/ebpf-tracker-viewer/README.md#standalone-html-report)
+as a self-contained copy.
 
 To trace a trusted project and open the loopback-bound dashboard:
 
