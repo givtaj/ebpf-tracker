@@ -4,6 +4,8 @@ This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
 
+## v0.2.0-alpha.8 - 2026-12-26
+
 ### Added
 
 - Add an Apple Silicon macOS CLI archive (`aarch64-apple-darwin`) to the
