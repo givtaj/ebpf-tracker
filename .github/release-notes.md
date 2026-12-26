@@ -36,7 +36,7 @@ of the image build is no longer in the session log.
 The viewer's unused `forward` and `set_step_size` controls and the `branding`
 field of `/snapshot` are gone. The code of the in-container agent has not
 changed since alpha.7.
-[Full changelog](https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.8/CHANGELOG.md#v020-alpha8---2026-12-24)
+[Full changelog](https://github.com/givtaj/ebpf-tracker/blob/v0.2.0-alpha.8/CHANGELOG.md#v020-alpha8---2026-12-26)
 
 ## Try it offline
 

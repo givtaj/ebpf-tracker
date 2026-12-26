@@ -4,7 +4,7 @@ This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
 
-## v0.2.0-alpha.8 - 2026-12-24
+## v0.2.0-alpha.8 - 2026-12-26
 
 ### Added
 
