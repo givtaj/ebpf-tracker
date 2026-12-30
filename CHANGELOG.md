@@ -4,6 +4,10 @@ This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
 
+### Changed
+
+- The live checks and the Linux jobs of the release now run on Ubuntu 26.04 machines, and the message that refuses a host kernel names `ubuntu-26.04`. The Linux CLI archive is built on Debian 12, so it needs the same glibc as before, 2.34 or newer. Every outside action in the workflows is pinned to a full commit.
+
 ### Fixed
 
 - With `--emit jsonl` and the default transport, what the traced program prints no longer changes the JSON lines on `stdout`. Text without a line end, such as a progress display, used to swallow the next record without a count, and a program line such as `@total: 7` was read as a trace total. Program output still goes to `stderr`, and a terminal now shows it at once, also a question that waits for its answer. The fix is in the tracing image. If you use a compose file of your own, through `EBPF_TRACKER_COMPOSE_FILE` or as `docker-compose.bpftrace.yml` in the current folder, put the new `scripts/exec-target-from-env.rs` into its folder.
