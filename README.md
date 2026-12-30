@@ -130,3 +130,10 @@ See [Architecture](./architecture.md) for the data flow and trust boundaries.
 - [External Rust project walkthrough](./docs/trace-payment-engine.md)
 - [Customer workflow checks](./docs/customer-ux-e2e.md)
 - [Contributing](./CONTRIBUTING.md) · [Security](./SECURITY.md) · [Release process](./RELEASE.md)
+
+## Questions and problems
+
+[Open an issue on GitHub](https://github.com/givtaj/ebpf-tracker/issues/new/choose). Everyone can
+read it, so leave out passwords and private data.
+
+We read every message, but we can't promise an answer or a date.
