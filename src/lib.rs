@@ -1,6 +1,6 @@
 use std::env;
 use std::fs::{self, File};
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, BufReader, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
@@ -1130,6 +1130,7 @@ impl ResolvedRunPlan {
             project_dir,
             runtime_profile: self.runtime_profile,
             transport_mode: cli_args.transport_mode,
+            emit_mode: cli_args.emit_mode,
             extra_env: &extra_env,
             probe_file: self.probe_file.as_deref(),
             perf_events: self.perf_events.as_deref(),
@@ -1175,21 +1176,20 @@ fn current_timestamp_millis() -> u64 {
         .unwrap_or(0)
 }
 
-fn append_log_bytes(log_file: &Arc<Mutex<File>>, bytes: &[u8]) -> io::Result<()> {
+/// The log holds whole lines, so a record never shares its line with text.
+fn append_log_line(log_file: &Arc<Mutex<File>>, line: &[u8]) -> io::Result<()> {
+    let line_end: &[u8] = if line.ends_with(b"\n") { b"" } else { b"\n" };
     let mut file = log_file
         .lock()
         .map_err(|_| io::Error::other("log file lock poisoned"))?;
-    file.write_all(bytes)?;
+    file.write_all(&[line, line_end].concat())?;
     file.flush()?;
     Ok(())
 }
 
 fn append_stream_record(log_file: &Arc<Mutex<File>>, record: &StreamRecord) -> io::Result<()> {
-    let serialized =
-        serde_json::to_string(record).map_err(|err| io::Error::other(err.to_string()))?;
-    append_log_bytes(log_file, serialized.as_bytes())?;
-    append_log_bytes(log_file, b"\n")?;
-    Ok(())
+    let line = serde_json::to_string(record).map_err(|err| io::Error::other(err.to_string()))?;
+    append_log_line(log_file, line.as_bytes())
 }
 
 fn trim_line_endings(bytes: &[u8]) -> &[u8] {
@@ -1223,19 +1223,22 @@ fn forward_passthrough_bytes(bytes: &[u8], terminal_lock: &Arc<Mutex<()>>) -> io
     Ok(())
 }
 
+/// `records` names the transport whose records are in this stream. With `None`,
+/// every line is program output.
 fn process_jsonl_line_bytes(
     line_bytes: &[u8],
     log_file: Option<&Arc<Mutex<File>>>,
     terminal_lock: &Arc<Mutex<()>>,
-    transport_mode: TransportMode,
+    records: Option<TransportMode>,
     intelligence: Option<&IntelligenceReporter>,
     summary: &mut JsonlCopySummary,
 ) -> io::Result<()> {
-    if let Some(record) = stream_record_for_bytes(line_bytes, transport_mode) {
+    let record = records.and_then(|transport| stream_record_for_bytes(line_bytes, transport));
+    if let Some(record) = record {
         if let Some(log_file) = log_file {
             append_stream_record(log_file, &record)?;
         }
-        if transport_mode == TransportMode::Perf {
+        if records == Some(TransportMode::Perf) {
             summary.perf_session.observe(&record);
         }
         if let Some(intelligence) = intelligence {
@@ -1244,7 +1247,7 @@ fn process_jsonl_line_bytes(
         emit_stream_record(&record, terminal_lock)?;
     } else {
         if let Some(log_file) = log_file {
-            append_log_bytes(log_file, line_bytes)?;
+            append_log_line(log_file, line_bytes)?;
         }
         forward_passthrough_bytes(line_bytes, terminal_lock)?;
     }
@@ -1285,10 +1288,7 @@ fn emit_initial_stream_record(
     emit_stream_record(record, terminal_lock)?;
 
     if let Some(log_file) = log_file {
-        let serialized =
-            serde_json::to_string(record).map_err(|err| io::Error::other(err.to_string()))?;
-        append_log_bytes(log_file, serialized.as_bytes())?;
-        append_log_bytes(log_file, b"\n")?;
+        append_stream_record(log_file, record)?;
     }
 
     Ok(())
@@ -1315,7 +1315,7 @@ fn copy_stream_jsonl<R: Read>(
     reader: R,
     log_file: Option<Arc<Mutex<File>>>,
     terminal_lock: Arc<Mutex<()>>,
-    transport_mode: TransportMode,
+    records: Option<TransportMode>,
     intelligence: Option<IntelligenceReporter>,
 ) -> io::Result<JsonlCopySummary> {
     let mut reader = BufReader::new(reader);
@@ -1337,7 +1337,7 @@ fn copy_stream_jsonl<R: Read>(
                 &line,
                 log_file.as_ref(),
                 &terminal_lock,
-                transport_mode,
+                records,
                 intelligence.as_ref(),
                 &mut summary,
             )?;
@@ -1349,7 +1349,7 @@ fn copy_stream_jsonl<R: Read>(
             &pending,
             log_file.as_ref(),
             &terminal_lock,
-            transport_mode,
+            records,
             intelligence.as_ref(),
             &mut summary,
         )?;
@@ -1394,6 +1394,17 @@ fn copy_stream_passthrough<R: Read>(
     let mut reader = BufReader::new(reader);
     let mut buffer = [0u8; 16 * 1024];
     let mut pending = Vec::new();
+    let process_line = |line: &[u8]| -> io::Result<()> {
+        if let Some(log_file) = log_file.as_ref() {
+            append_log_line(log_file, line)?;
+        }
+        if let Some(intelligence) = intelligence.as_ref() {
+            if let Some(record) = stream_record_for_bytes(line, transport_mode) {
+                intelligence.observe(&record);
+            }
+        }
+        Ok(())
+    };
 
     loop {
         let read = reader.read(&mut buffer)?;
@@ -1403,27 +1414,16 @@ fn copy_stream_passthrough<R: Read>(
 
         let chunk = &buffer[..read];
         forward_terminal_bytes(chunk, &terminal_lock, terminal_target)?;
-        if let Some(log_file) = log_file.as_ref() {
-            append_log_bytes(log_file, chunk)?;
-        }
 
         pending.extend_from_slice(chunk);
         while let Some(newline_index) = pending.iter().position(|byte| *byte == b'\n') {
             let line: Vec<u8> = pending.drain(..=newline_index).collect();
-            if let Some(record) = stream_record_for_bytes(&line, transport_mode) {
-                if let Some(intelligence) = intelligence.as_ref() {
-                    intelligence.observe(&record);
-                }
-            }
+            process_line(&line)?;
         }
     }
 
     if !pending.is_empty() {
-        if let Some(record) = stream_record_for_bytes(&pending, transport_mode) {
-            if let Some(intelligence) = intelligence.as_ref() {
-                intelligence.observe(&record);
-            }
-        }
+        process_line(&pending)?;
     }
 
     Ok(())
@@ -1486,14 +1486,20 @@ fn run_with_jsonl(
             stdout,
             out_log,
             out_terminal,
-            transport_mode,
+            Some(transport_mode),
             out_intelligence,
         )
     });
 
     let err_log = log_file.as_ref().map(Arc::clone);
     let err_terminal = Arc::clone(&terminal_lock);
-    let err_handle = if interactive_pty_enabled() {
+    // `perf trace` prints its records on stderr, bpftrace only on stdout.
+    let err_records = (transport_mode == TransportMode::Perf).then_some(transport_mode);
+    // A terminal shows text at once, so a question is seen before its answer.
+    // Elsewhere, whole lines keep `2>&1` from splitting a record.
+    let show_at_once =
+        interactive_pty_enabled() || (err_records.is_none() && io::stderr().is_terminal());
+    let err_handle = if show_at_once {
         thread::spawn(move || {
             copy_stream_passthrough(
                 stderr,
@@ -1508,13 +1514,7 @@ fn run_with_jsonl(
     } else {
         let err_intelligence = intelligence.as_ref().map(IntelligenceSupervisor::reporter);
         thread::spawn(move || {
-            copy_stream_jsonl(
-                stderr,
-                err_log,
-                err_terminal,
-                transport_mode,
-                err_intelligence,
-            )
+            copy_stream_jsonl(stderr, err_log, err_terminal, err_records, err_intelligence)
         })
     };
 
@@ -2058,19 +2058,23 @@ pub fn main_entry() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        available_examples, build_demo_args_for_dashboard, build_generated_probe,
-        build_runtime_override, build_tracker_args_for_dashboard, ensure_embedded_demo_workspace,
-        load_config, load_demo_manifest, parse_args, repo_root_from, resolve_example_dir,
-        should_report_runtime_resolution, stream_record_for_bytes, CliArgs, DashboardOptions,
-        EmitMode, IntelligenceOptions, MonitorArgs, ParseOutcome, ResolvedRunPlan, RuntimeConfig,
-        TransportMode, DEFAULT_DASHBOARD_PORT,
+        append_stream_record, available_examples, build_demo_args_for_dashboard,
+        build_generated_probe, build_runtime_override, build_tracker_args_for_dashboard,
+        ensure_embedded_demo_workspace, load_config, load_demo_manifest, parse_args,
+        repo_root_from, resolve_example_dir, should_report_runtime_resolution,
+        stream_record_for_bytes, CliArgs, DashboardOptions, EmitMode, IntelligenceOptions,
+        MonitorArgs, ParseOutcome, ResolvedRunPlan, RuntimeConfig, TransportMode,
+        DEFAULT_DASHBOARD_PORT,
     };
     use crate::attach::{AttachBackend, AttachPlatform};
     use crate::dashboard::parse_dashboard_url;
     use crate::runtime::{RuntimeAssetSource, RuntimeSelection};
     use ebpf_tracker_events::StreamRecord;
     use std::fs;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixDatagram;
     use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -2583,7 +2587,7 @@ mod tests {
     }
 
     #[test]
-    fn dashboard_tracker_args_force_jsonl_and_preserve_command() {
+    fn dashboard_tracker_args_preserve_options_and_command() {
         let args = build_tracker_args_for_dashboard(&super::CliArgs {
             allow_host_wide_probe: true,
             probe_file: Some("/probes/custom.bt".to_string()),
@@ -2610,9 +2614,6 @@ mod tests {
                 "--allow-host-wide-probe",
                 "--config",
                 "ebpf-tracker.toml",
-                "--log-enable",
-                "--emit",
-                "jsonl",
                 "--transport",
                 "perf",
                 "--runtime",
@@ -2625,7 +2626,7 @@ mod tests {
     }
 
     #[test]
-    fn dashboard_demo_args_force_jsonl_after_demo_subcommand() {
+    fn dashboard_demo_args_preserve_options_and_example() {
         let args = build_demo_args_for_dashboard(&super::DemoArgs {
             example_name: Some("session-io-demo".to_string()),
             list_examples: false,
@@ -2641,15 +2642,7 @@ mod tests {
 
         assert_eq!(
             args,
-            vec![
-                "demo",
-                "--log-enable",
-                "--emit",
-                "jsonl",
-                "--transport",
-                "perf",
-                "session-io-demo",
-            ]
+            vec!["demo", "--transport", "perf", "session-io-demo",]
         );
     }
 
@@ -2740,6 +2733,20 @@ mod tests {
         assert!(postcard_node_dir.join("ebpf-tracker.toml").is_file());
 
         let _ = fs::remove_dir_all(cache_root);
+    }
+
+    #[test]
+    fn a_record_and_its_line_end_are_logged_in_one_write() {
+        // A datagram socket keeps each write apart from the next.
+        let (log, written) = UnixDatagram::pair().expect("sockets should open");
+        let log = Arc::new(Mutex::new(fs::File::from(OwnedFd::from(log))));
+        let record = stream_record_for_bytes(b"@openat: 1\n", TransportMode::Bpftrace)
+            .expect("metric should parse");
+        append_stream_record(&log, &record).expect("record should be logged");
+
+        let mut write = [0; 1024];
+        let length = written.recv(&mut write).expect("a write should arrive");
+        assert!(write[..length].ends_with(b"}\n"));
     }
 
     #[test]
