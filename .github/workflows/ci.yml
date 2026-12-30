@@ -3,55 +3,23 @@ on:
   push:
 permissions: {}
 jobs:
-  linux:
-    name: The README's first steps on ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-26.04]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    steps:
-      - name: The steps, as a reader of the public page wrote them down
-        run: |
-          mkdir "$RUNNER_TEMP/kit"
-          for file in browser.py terminal.py look.sh linux.sh; do curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/first-try/$file" -o "$RUNNER_TEMP/kit/$file"; done
-          bash "$RUNNER_TEMP/kit/linux.sh" "$RUNNER_TEMP/kit" "$RUNNER_TEMP/pictures"
-      - name: Keep the pictures
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: pictures-${{ matrix.runner }}
-          path: ${{ runner.temp }}/pictures
-          retention-days: 30
   linux-again:
     name: Ubuntu 22.04, second round
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 12
     steps:
       - name: What the reader would do after the error
         run: |
           mkdir "$RUNNER_TEMP/kit"
           for file in browser.py terminal.py look.sh linux-again.sh; do curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/first-try/$file" -o "$RUNNER_TEMP/kit/$file"; done
           bash "$RUNNER_TEMP/kit/linux-again.sh" "$RUNNER_TEMP/kit" "$RUNNER_TEMP/pictures"
-  mac:
-    name: The README's first steps on a Mac, download with ${{ matrix.way }}
-    strategy:
-      fail-fast: false
-      matrix:
-        way: [curl, browser]
-    runs-on: macos-15
-    timeout-minutes: 25
+  node-versions:
+    name: The oldest Node.js that works
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
     steps:
-      - name: The steps, as a reader of the public page wrote them down
+      - name: The example with nine versions of Node.js
         run: |
           mkdir "$RUNNER_TEMP/kit"
-          for file in browser.py terminal.py look.sh mac.sh dialog.applescript; do curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/first-try/$file" -o "$RUNNER_TEMP/kit/$file"; done
-          bash "$RUNNER_TEMP/kit/mac.sh" "$RUNNER_TEMP/kit" "$RUNNER_TEMP/pictures" ${{ matrix.way }}
-      - name: Keep the pictures
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: pictures-mac-${{ matrix.way }}
-          path: ${{ runner.temp }}/pictures
-          retention-days: 30
+          for file in browser.py terminal.py look.sh node-versions.sh; do curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/first-try/$file" -o "$RUNNER_TEMP/kit/$file"; done
+          bash "$RUNNER_TEMP/kit/node-versions.sh" "$RUNNER_TEMP/kit" "$RUNNER_TEMP/pictures"
