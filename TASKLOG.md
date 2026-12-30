@@ -25,6 +25,10 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ## Completed
 
+### Alpha.8 release
+
+- 2026-12-23 | Task: Prepare alpha.8 | Owner: Claude | Status: release preparation. The version, the changelog, the release notes, the guides and the site's links name alpha.8, and the pages that list the downloads name the Apple Silicon archive; the tag waits for the user | Output: `CHANGELOG.md`, `.github/release-notes.md`, `RELEASE.md`, `README.md`, `docs/`, `examples/axum-container/README.md`, `site/index.html`, `crates/ebpf-tracker-viewer/tests/site-explorer.test.cjs`, `Cargo.toml`, `Cargo.lock`
+
 ### Alpha.7 release
 
 - 2026-12-19 | Task: Prepare alpha.7 | Owner: Claude | Status: released. #7, #18, #19 and #20 are merged; the tag `v0.2.0-alpha.7` on `9c127bb` published the prerelease at 17:46 UTC after every release job passed, and the fresh download checks passed the same day | Output: v0.2.0-alpha.7, PR #20 and `docs/alpha-validation.md`
@@ -199,6 +203,7 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ### Product Entry And CLI Ergonomics
 
+- 2026-12-23 | Task: Let the viewer answer only requests made to its own address, and let only its own page control a replay in a browser | Owner: Claude | Status: completed | Output: `createServer` and the `/control` route in `crates/ebpf-tracker-viewer/assets/live-trace-matrix.js`, `crates/ebpf-tracker-viewer/tests/own-address.test.cjs`, `crates/ebpf-tracker-viewer/README.md`, `CHANGELOG.md`
 - 2026-12-23 | Task: Pass a SIGINT or SIGTERM sent to the CLI alone on to its viewer, so that a script or a process supervisor that stops the CLI does not leave the viewer listening, and end the CLI by the same signal | Owner: Claude | Status: completed | Output: `spawn_viewer` and `wait_for_viewer` in `crates/ebpf-tracker-viewer/src/lib.rs`, `tests/viewer_signals.rs`, `docs/cli.md`, `CHANGELOG.md`
 - 2026-12-23 | Task: Give the CLI's own errors an exit status that scripts can tell from the traced command's, and document it | Owner: Claude | Status: completed | Output: `src/lib.rs`, `src/compose.rs`, `src/dashboard.rs`, `scripts/run-bpftrace-wrap.sh`, `tests/exit_status.rs`, `scripts/test-bpftrace-exit-status.sh`, `docs/cli.md`, `CHANGELOG.md`
 - 2026-12-23 | Task: Keep what the traced program prints out of a JSONL trace, and let the dashboard run the traced command with all its own options | Owner: Claude | Status: completed | Output: `scripts/exec-target-from-env.rs`, `src/compose.rs`, `src/lib.rs`, `src/dashboard.rs`, `ensureTrackerArgsJsonl` in `crates/ebpf-tracker-viewer/assets/live-trace-matrix.js`, `tests/exit_status.rs`, `scripts/test-bpftrace-exit-status.sh`, `scripts/runtime-smoke.sh`, `crates/ebpf-tracker-viewer/tests/live-command.test.cjs`, `docs/cli.md`, `crates/ebpf-tracker-viewer/README.md`, `CHANGELOG.md`
