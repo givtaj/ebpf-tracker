@@ -3,23 +3,28 @@ on:
   push:
 permissions: {}
 jobs:
-  linux-again:
-    name: Ubuntu 22.04, second round
-    runs-on: ubuntu-22.04
-    timeout-minutes: 12
+  mac:
+    name: The README's first steps on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
-      - name: What the reader would do after the error
+      - name: Fetch the steps, as a reader of the public page wrote them down
         run: |
           mkdir "$RUNNER_TEMP/kit"
-          for file in browser.py terminal.py look.sh linux-again.sh; do curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/first-try/$file" -o "$RUNNER_TEMP/kit/$file"; done
-          bash "$RUNNER_TEMP/kit/linux-again.sh" "$RUNNER_TEMP/kit" "$RUNNER_TEMP/pictures"
-  node-versions:
-    name: The oldest Node.js that works
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - name: The example with nine versions of Node.js
-        run: |
-          mkdir "$RUNNER_TEMP/kit"
-          for file in browser.py terminal.py look.sh node-versions.sh; do curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/first-try/$file" -o "$RUNNER_TEMP/kit/$file"; done
-          bash "$RUNNER_TEMP/kit/node-versions.sh" "$RUNNER_TEMP/kit" "$RUNNER_TEMP/pictures"
+          for file in browser.py terminal.py look.sh mac.sh dialog.applescript words.swift; do curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/first-try/$file" -o "$RUNNER_TEMP/kit/$file"; done
+      - name: The download with a browser
+        run: bash "$RUNNER_TEMP/kit/mac.sh" "$RUNNER_TEMP/kit" "$RUNNER_TEMP/pictures" browser
+      - name: The download with curl
+        if: always()
+        run: bash "$RUNNER_TEMP/kit/mac.sh" "$RUNNER_TEMP/kit" "$RUNNER_TEMP/pictures" curl
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pictures-${{ matrix.runner }}
+          path: ${{ runner.temp }}/pictures
+          retention-days: 30
