@@ -4,6 +4,10 @@ This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
 
+### Changed
+
+- The website's first lines and the package description in `Cargo.toml` are the README's promise: "Find out which file a containerized Rust API tried to open and what Linux returned." The website opens with the Axum example, and the Node example is the second one.
+
 ### Fixed
 
 - With `--emit jsonl` and the default transport, what the traced program prints no longer changes the JSON lines on `stdout`. Text without a line end, such as a progress display, used to swallow the next record without a count, and a program line such as `@total: 7` was read as a trace total. Program output still goes to `stderr`, and a terminal now shows it at once, also a question that waits for its answer. The fix is in the tracing image. If you use a compose file of your own, through `EBPF_TRACKER_COMPOSE_FILE` or as `docker-compose.bpftrace.yml` in the current folder, put the new `scripts/exec-target-from-env.rs` into its folder.

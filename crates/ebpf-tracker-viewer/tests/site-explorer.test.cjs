@@ -44,3 +44,17 @@ test("site examples need no connection and point to the documented release", () 
   assert.ok(links.length >= 4);
   for (const link of links) assert.equal(link[1], "v0.2.0-alpha.8");
 });
+
+test("the README's promise opens the website and is the package description", () => {
+  const read = name => readFileSync(path.join(__dirname, "../../..", name), "utf8");
+  const promise = "Find out which file a containerized Rust API tried to open and what Linux returned.";
+  const html = read("site/index.html");
+  assert.ok(read("README.md").includes("\n" + promise + "\n"), "README.md");
+  assert.ok(read("Cargo.toml").includes('description = "' + promise + '"'), "Cargo.toml");
+  assert.ok(html.includes('<meta name="description" content="' + promise + '">'), "the page's description");
+  // The Axum story comes first, and the page shows its lines before any script runs.
+  assert.ok(file.question.startsWith(promise), "the first story");
+  assert.ok(html.includes(">" + file.title.join("<br><span>") + "</span></h1>"), "the headline");
+  assert.ok(html.includes(">" + file.question + "</p>"), "the text below the headline");
+  assert.match(html, /value="file" checked/);
+});
