@@ -119,14 +119,17 @@ expect_output() {
 }
 
 # The fake bpftrace prints one record before the command's output and one after.
+records=$'openat comm=fixture pid=1 file=/before\nopenat comm=fixture pid=1 file=/after'
 command_output='printf "10%%"; printf " warning " >&2; echo "@total: 7"'
 EBPF_TRACKER_EMIT=jsonl run_case 'JSONL mode keeps command output away from the records' 0 records /bin/sh -c "${command_output}"
-expect_output $'openat comm=fixture pid=1 file=/before\nopenat comm=fixture pid=1 file=/after' '10% warning @total: 7'
+expect_output "${records}" '10% warning @total: 7'
 EBPF_TRACKER_EMIT=raw run_case 'raw mode keeps command output on stdout' 0 records /bin/sh -c "${command_output}"
 expect_output $'openat comm=fixture pid=1 file=/before\n10%@total: 7\nopenat comm=fixture pid=1 file=/after' ' warning '
 
 if script --version 2>/dev/null | grep -q 'util-linux'; then
   EBPF_TRACKER_INTERACTIVE_PTY=1 run_case 'PTY workload status' 23 run /bin/sh -c 'exit 23'
+  EBPF_TRACKER_INTERACTIVE_PTY=1 EBPF_TRACKER_EMIT=jsonl run_case 'PTY output stays away from the records' 0 records /bin/sh -c "${command_output}"
+  expect_output "${records}" $'10% warning @total: 7\r'
 else
   printf 'test-bpftrace-exit-status: PTY integration not run (requires Linux util-linux script); quoting unit test passed\n'
 fi

@@ -1,6 +1,6 @@
 use std::env;
 use std::fs::{self, File};
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, BufReader, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
@@ -1176,20 +1176,20 @@ fn current_timestamp_millis() -> u64 {
         .unwrap_or(0)
 }
 
-fn append_log_bytes(log_file: &Arc<Mutex<File>>, bytes: &[u8]) -> io::Result<()> {
+/// The log holds whole lines, so a record never shares its line with text.
+fn append_log_line(log_file: &Arc<Mutex<File>>, line: &[u8]) -> io::Result<()> {
+    let line_end: &[u8] = if line.ends_with(b"\n") { b"" } else { b"\n" };
     let mut file = log_file
         .lock()
         .map_err(|_| io::Error::other("log file lock poisoned"))?;
-    file.write_all(bytes)?;
+    file.write_all(&[line, line_end].concat())?;
     file.flush()?;
     Ok(())
 }
 
 fn append_stream_record(log_file: &Arc<Mutex<File>>, record: &StreamRecord) -> io::Result<()> {
-    let mut line =
-        serde_json::to_string(record).map_err(|err| io::Error::other(err.to_string()))?;
-    line.push('\n');
-    append_log_bytes(log_file, line.as_bytes())
+    let line = serde_json::to_string(record).map_err(|err| io::Error::other(err.to_string()))?;
+    append_log_line(log_file, line.as_bytes())
 }
 
 fn trim_line_endings(bytes: &[u8]) -> &[u8] {
@@ -1247,7 +1247,7 @@ fn process_jsonl_line_bytes(
         emit_stream_record(&record, terminal_lock)?;
     } else {
         if let Some(log_file) = log_file {
-            append_log_bytes(log_file, line_bytes)?;
+            append_log_line(log_file, line_bytes)?;
         }
         forward_passthrough_bytes(line_bytes, terminal_lock)?;
     }
@@ -1288,10 +1288,7 @@ fn emit_initial_stream_record(
     emit_stream_record(record, terminal_lock)?;
 
     if let Some(log_file) = log_file {
-        let serialized =
-            serde_json::to_string(record).map_err(|err| io::Error::other(err.to_string()))?;
-        append_log_bytes(log_file, serialized.as_bytes())?;
-        append_log_bytes(log_file, b"\n")?;
+        append_stream_record(log_file, record)?;
     }
 
     Ok(())
@@ -1397,6 +1394,17 @@ fn copy_stream_passthrough<R: Read>(
     let mut reader = BufReader::new(reader);
     let mut buffer = [0u8; 16 * 1024];
     let mut pending = Vec::new();
+    let process_line = |line: &[u8]| -> io::Result<()> {
+        if let Some(log_file) = log_file.as_ref() {
+            append_log_line(log_file, line)?;
+        }
+        if let Some(intelligence) = intelligence.as_ref() {
+            if let Some(record) = stream_record_for_bytes(line, transport_mode) {
+                intelligence.observe(&record);
+            }
+        }
+        Ok(())
+    };
 
     loop {
         let read = reader.read(&mut buffer)?;
@@ -1406,27 +1414,16 @@ fn copy_stream_passthrough<R: Read>(
 
         let chunk = &buffer[..read];
         forward_terminal_bytes(chunk, &terminal_lock, terminal_target)?;
-        if let Some(log_file) = log_file.as_ref() {
-            append_log_bytes(log_file, chunk)?;
-        }
 
         pending.extend_from_slice(chunk);
         while let Some(newline_index) = pending.iter().position(|byte| *byte == b'\n') {
             let line: Vec<u8> = pending.drain(..=newline_index).collect();
-            if let Some(record) = stream_record_for_bytes(&line, transport_mode) {
-                if let Some(intelligence) = intelligence.as_ref() {
-                    intelligence.observe(&record);
-                }
-            }
+            process_line(&line)?;
         }
     }
 
     if !pending.is_empty() {
-        if let Some(record) = stream_record_for_bytes(&pending, transport_mode) {
-            if let Some(intelligence) = intelligence.as_ref() {
-                intelligence.observe(&record);
-            }
-        }
+        process_line(&pending)?;
     }
 
     Ok(())
@@ -1496,7 +1493,13 @@ fn run_with_jsonl(
 
     let err_log = log_file.as_ref().map(Arc::clone);
     let err_terminal = Arc::clone(&terminal_lock);
-    let err_handle = if interactive_pty_enabled() {
+    // `perf trace` prints its records on stderr, bpftrace only on stdout.
+    let err_records = (transport_mode == TransportMode::Perf).then_some(transport_mode);
+    // A terminal shows text at once, so a question is seen before its answer.
+    // Elsewhere, whole lines keep `2>&1` from splitting a record.
+    let show_at_once =
+        interactive_pty_enabled() || (err_records.is_none() && io::stderr().is_terminal());
+    let err_handle = if show_at_once {
         thread::spawn(move || {
             copy_stream_passthrough(
                 stderr,
@@ -1510,8 +1513,6 @@ fn run_with_jsonl(
         })
     } else {
         let err_intelligence = intelligence.as_ref().map(IntelligenceSupervisor::reporter);
-        // `perf trace` prints its records on stderr, bpftrace only on stdout.
-        let err_records = (transport_mode == TransportMode::Perf).then_some(transport_mode);
         thread::spawn(move || {
             copy_stream_jsonl(stderr, err_log, err_terminal, err_records, err_intelligence)
         })
@@ -2057,7 +2058,7 @@ pub fn main_entry() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        append_log_bytes, append_stream_record, available_examples, build_demo_args_for_dashboard,
+        append_stream_record, available_examples, build_demo_args_for_dashboard,
         build_generated_probe, build_runtime_override, build_tracker_args_for_dashboard,
         ensure_embedded_demo_workspace, load_config, load_demo_manifest, parse_args,
         repo_root_from, resolve_example_dir, should_report_runtime_resolution,
@@ -2070,9 +2071,10 @@ mod tests {
     use crate::runtime::{RuntimeAssetSource, RuntimeSelection};
     use ebpf_tracker_events::StreamRecord;
     use std::fs;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixDatagram;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
-    use std::thread;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -2734,28 +2736,17 @@ mod tests {
     }
 
     #[test]
-    fn program_output_never_splits_a_logged_record() {
-        let path = unique_temp_dir("ebpf-tracker-session-log");
-        let log = Arc::new(Mutex::new(
-            fs::File::create(&path).expect("log should be created"),
-        ));
+    fn a_record_and_its_line_end_are_logged_in_one_write() {
+        // A datagram socket keeps each write apart from the next.
+        let (log, written) = UnixDatagram::pair().expect("sockets should open");
+        let log = Arc::new(Mutex::new(fs::File::from(OwnedFd::from(log))));
         let record = stream_record_for_bytes(b"@openat: 1\n", TransportMode::Bpftrace)
             .expect("metric should parse");
-        let program_log = Arc::clone(&log);
-        let program = thread::spawn(move || {
-            for _ in 0..20_000 {
-                append_log_bytes(&program_log, b"text\n").expect("text should be logged");
-            }
-        });
-        for _ in 0..20_000 {
-            append_stream_record(&log, &record).expect("record should be logged");
-        }
-        program.join().expect("all text should be logged");
+        append_stream_record(&log, &record).expect("record should be logged");
 
-        let log = fs::read_to_string(&path).expect("log should be readable");
-        let whole = |line: &&str| *line == "text" || line.starts_with('{') && line.ends_with('}');
-        assert_eq!(log.lines().filter(whole).count(), 40_000);
-        let _ = fs::remove_file(path);
+        let mut write = [0; 1024];
+        let length = written.recv(&mut write).expect("a write should arrive");
+        assert!(write[..length].ends_with(b"}\n"));
     }
 
     #[test]

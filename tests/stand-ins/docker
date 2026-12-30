@@ -3,6 +3,9 @@
 # A run starts the traced command, which prints $RUN_STDOUT and $RUN_STDERR and
 # ends with $RUN_STATUS. As with the real one, `run --build` starts nothing when
 # the image cannot be built.
+#
+# With $RUN_SCREEN, the command goes on until that file shows $RUN_STDERR. After
+# 10 s it gives up and ends with 1.
 echo "stand-in: $PROJECT_DIR: docker $*" >&2
 case " $* " in
   *" build "* | *" --build "*)
@@ -15,6 +18,14 @@ case " $* " in
     echo 'stand-in: command started' >&2
     printf %s "${RUN_STDOUT:-}"
     printf %s "${RUN_STDERR:-}" >&2
+    if [ -n "${RUN_SCREEN:-}" ]; then
+      tries=100
+      until /usr/bin/grep -qF "$RUN_STDERR" "$RUN_SCREEN"; do
+        tries=$((tries - 1))
+        [ "$tries" -gt 0 ] || exit 1
+        /bin/sleep 0.1
+      done
+    fi
     exit "${RUN_STATUS:-0}"
     ;;
 esac

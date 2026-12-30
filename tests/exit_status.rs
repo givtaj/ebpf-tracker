@@ -5,6 +5,7 @@
 use std::fs;
 use std::process::{Command, Output};
 
+const TRACKER: &str = env!("CARGO_BIN_EXE_ebpf-tracker");
 const STAND_INS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stand-ins");
 
 fn tracker(args: &[&str], env: &[(&str, &str)]) -> Output {
@@ -12,8 +13,12 @@ fn tracker(args: &[&str], env: &[(&str, &str)]) -> Output {
 }
 
 fn tracker_in(project: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ebpf-tracker"))
-        .args(args)
+    let mut command = Command::new(TRACKER);
+    run_in(project, command.args(args), env)
+}
+
+fn run_in(project: &str, command: &mut Command, env: &[(&str, &str)]) -> Output {
+    command
         .current_dir(project)
         .env_remove("EBPF_TRACKER_COMPOSE_FILE")
         .env("EBPF_TRACKER_CACHE_DIR", env!("CARGO_TARGET_TMPDIR"))
@@ -110,21 +115,61 @@ fn perf_records_are_read_from_stderr() {
     assert!(records.contains(r#""bytes":85"#), "{output:?}");
 }
 
+/// A question waits for its answer on a line that has no end yet.
+#[test]
+fn a_terminal_shows_text_before_its_line_ends() {
+    let project = env!("CARGO_TARGET_TMPDIR");
+    let screen = format!("{project}/screen");
+    // `script` runs a command in a terminal and copies what it shows to a file.
+    let mut script = Command::new("/usr/bin/script");
+    if cfg!(target_os = "macos") {
+        script.args(["-qF", &screen, TRACKER, "--emit", "jsonl", "/bin/true"]);
+    } else {
+        let command = format!("'{TRACKER}' --emit jsonl /bin/true");
+        script.args(["-qefc", &command, &screen]);
+    }
+    let env = [
+        ("RUN_STDERR", "Continue? "),
+        ("RUN_SCREEN", screen.as_str()),
+    ];
+    let output = run_in(project, &mut script, &env);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
+/// The folder must be the test's own: two logs started in the same second share
+/// a name.
+fn session_log(folder: &str, mode: &str, env: &[(&str, &str)]) -> String {
+    let project = format!("{}/{folder}", env!("CARGO_TARGET_TMPDIR"));
+    fs::create_dir_all(&project).expect("project folder should be created");
+    let args = ["--log-enable", "--emit", mode, "/bin/true"];
+    let output = tracker_in(&project, &args, env);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let path = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("logging enabled: "))
+        .expect("the tracker should name its session log");
+    fs::read_to_string(path).expect("session log should be readable")
+}
+
 #[test]
 fn build_output_stays_out_of_the_session_log() {
-    // A folder of its own: two logs started in the same second share a name.
-    let project = concat!(env!("CARGO_TARGET_TMPDIR"), "/session-log");
-    fs::create_dir_all(project).expect("project folder should be created");
     for mode in ["raw", "jsonl"] {
-        let output = tracker_in(project, &["--log-enable", "--emit", mode, "/bin/true"], &[]);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let path = stderr
-            .lines()
-            .find_map(|line| line.strip_prefix("logging enabled: "))
-            .expect("the tracker should name its session log");
-        let log = fs::read_to_string(path).expect("session log should be readable");
+        let log = session_log("session-log", mode, &[]);
         assert!(log.contains("stand-in: command started"), "{mode}: {log}");
         assert!(!log.contains("stand-in: building"), "{mode}: {log}");
+    }
+}
+
+/// A replay can lose a record that shares its line with text.
+#[test]
+fn text_without_a_line_end_gets_a_log_line_of_its_own() {
+    for terminal in ["0", "1"] {
+        let env = [
+            ("RUN_STDERR", "10%"),
+            ("EBPF_TRACKER_INTERACTIVE_PTY", terminal),
+        ];
+        let log = session_log("unfinished-text", "jsonl", &env);
+        assert!(log.contains("\n10%\n"), "terminal {terminal}: {log}");
     }
 }
 
