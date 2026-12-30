@@ -96,16 +96,17 @@ async function main() {
   server.once("listening", announceListening);
   listenOnPort(options.port, MAX_PORT_RETRIES);
 
-  const shutdown = (signal) => {
+  const shutdown = async (signal) => {
     if (!state.tracerEnded) {
       state.status = "stopping";
       broadcast(state, "status", { status: "stopping", signal });
     }
-    if (state.source) {
-      state.source.stop(signal);
-    }
-    server.close(() => process.exit(0));
+    // Before the wait: a new viewer for the same command would reuse this one.
+    const closed = new Promise((resolve) => server.close(resolve));
+    await state.source?.stop();
     setTimeout(() => process.exit(0), 1000).unref();
+    await closed;
+    process.exit(0);
   };
 
   process.on("SIGINT", () => shutdown("SIGINT"));
@@ -161,7 +162,12 @@ function parseArgs(args) {
       continue;
     }
     if (arg === "--") {
-      command.push(...args.slice(index + 1));
+      const rest = args.slice(index + 1);
+      // `-tool` is a command's name. `ebpf-tracker` takes it for one after a `--`.
+      if (!command.length && /^-[^-]/.test(rest[0])) {
+        command.push("--");
+      }
+      command.push(...rest);
       break;
     }
     command.push(arg);
@@ -649,9 +655,17 @@ function startTracer(options, state, generation, onEnd) {
     onEnd(code, signal);
   });
 
+  const ended = new Promise((resolve) => {
+    child.once("exit", resolve);
+    child.once("error", resolve);
+  });
+
   return {
-    stop(signal) {
-      child.kill(signal === "SIGINT" ? "SIGINT" : "SIGTERM");
+    // The tracker ends when the command has stopped. Not with SIGINT: Ctrl-C has
+    // reached the tracker too, and a second one would cut that short.
+    stop() {
+      child.kill("SIGTERM");
+      return ended;
     },
     control() {
       return {
@@ -1045,7 +1059,7 @@ function loadLibraryEntry(state, entryId) {
   }
 
   if (state.source && typeof state.source.stop === "function") {
-    state.source.stop("SIGTERM");
+    state.source.stop();
   }
 
   const options = {

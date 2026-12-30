@@ -16,8 +16,8 @@ usage() {
 Usage: bash scripts/runtime-smoke.sh [--with-perf-smoke] [--with-demo-smoke]
 
 The default path runs the standard bpftrace-backed JSONL smoke and verifies
-that a wrapped command's nonzero exit status is preserved and that its output
-stays out of the trace.
+that a wrapped command's nonzero exit status is preserved, that its output
+stays out of the trace and that a signal to the tracker stops it.
 Use --with-perf-smoke to additionally exercise the perf transport path.
 Use --with-demo-smoke to verify all four event kinds and session metadata
 from the session-io-demo workload.
@@ -148,6 +148,27 @@ starts="$(grep -c '"kind":"execve","comm":"sh"' "${text_output_file}" || true)"
 if grep -q '"metric":"total"' "${text_output_file}"; then
   fail "a line that the program printed was read as a trace total"
 fi
+
+printf '[runtime-smoke] checking that a signal to the tracker stops the command\n'
+stop_log="${tmp_root}/stop.log"
+: >"${stop_log}"
+"${tracker_cmd[@]}" --emit jsonl /bin/sh -c 'echo "traced command $$"; exec /bin/sleep 120' \
+  >/dev/null 2>"${stop_log}" &
+tracker_pid=$!
+command_pid=""
+for _ in {1..60}; do
+  command_pid="$(sed -n 's/^traced command //p' "${stop_log}")"
+  [[ -z "${command_pid}" ]] || break
+  sleep 1
+done
+[[ -n "${command_pid}" ]] || fail "the command to be stopped did not start: $(<"${stop_log}")"
+kill -TERM "${tracker_pid}"
+stop_status=0
+wait "${tracker_pid}" || stop_status=$?
+[[ "${stop_status}" -eq 143 ]] || fail "expected exit status 143 after SIGTERM, got ${stop_status}: $(<"${stop_log}")"
+# The container shares its process IDs with the host, so a second run can look.
+"${tracker_cmd[@]}" --emit jsonl /bin/sh -c "[ ! -e /proc/${command_pid} ]" >/dev/null ||
+  fail "the command still ran after SIGTERM to the tracker"
 
 if [[ "${run_perf_smoke}" -eq 1 ]]; then
   run_jsonl_smoke "perf" "${perf_output_file}" --transport perf

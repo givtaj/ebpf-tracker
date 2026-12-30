@@ -27,6 +27,7 @@ use runtime::{
     write_if_changed, RuntimeAssetResolution, RuntimeAssetSource, RuntimeProfile, RuntimeSelection,
 };
 use serde::Deserialize;
+use stop::{end_if_stopped, start_run, wait_for_run};
 
 mod attach;
 mod compose;
@@ -35,6 +36,7 @@ mod intelligence;
 mod monitor;
 mod replay;
 mod runtime;
+mod stop;
 
 /// Exit status for a failure of the tracker itself, as in `docker run`, `env`
 /// and `timeout`. Every other status is the traced command's own.
@@ -1106,8 +1108,8 @@ impl ResolvedRunPlan {
         })
     }
 
-    fn build_image(&self, project_dir: &Path) -> Result<ExitStatus, String> {
-        build_image_command(
+    fn build_image(&self, project_dir: &Path) -> Result<(), String> {
+        let status = build_image_command(
             &self.runtime_resolution.compose_file,
             self.runtime_override.as_deref(),
             project_dir,
@@ -1115,7 +1117,14 @@ impl ResolvedRunPlan {
         .stdin(Stdio::null())
         .stdout(io::stderr())
         .status()
-        .map_err(|err| format!("failed to run docker compose: {err}"))
+        .map_err(|err| format!("failed to run docker compose: {err}"))?;
+        if !status.success() {
+            return Err(
+                "docker compose could not build the tracing image; the command was not started"
+                    .to_string(),
+            );
+        }
+        Ok(())
     }
 
     fn build_command(&self, cli_args: &CliArgs, project_dir: &Path) -> Command {
@@ -1437,12 +1446,12 @@ fn run_with_jsonl(
     initial_record: Option<&StreamRecord>,
     cli_args: &CliArgs,
 ) -> Result<i32, String> {
-    let mut child = command
+    command
         .stdin(Stdio::inherit())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| format!("failed to run docker compose: {err}"))?;
+        .stderr(Stdio::piped());
+    let mut child =
+        start_run(&mut command).map_err(|err| format!("failed to run docker compose: {err}"))?;
 
     let stdout = child
         .stdout
@@ -1518,19 +1527,17 @@ fn run_with_jsonl(
         })
     };
 
-    let status = child
-        .wait()
+    let status = wait_for_run(&mut child)
         .map_err(|err| format!("failed waiting for docker compose: {err}"))?;
+    let (out_result, err_result) = (out_handle.join(), err_handle.join());
+    end_if_stopped();
 
-    let out_result = out_handle
-        .join()
-        .map_err(|_| "stdout capture thread panicked".to_string())?;
-    let out_summary = out_result.map_err(|err| format!("stdout capture failed: {err}"))?;
-
-    let err_result = err_handle
-        .join()
-        .map_err(|_| "stderr jsonl thread panicked".to_string())?;
-    let err_summary = err_result.map_err(|err| format!("stderr jsonl forwarding failed: {err}"))?;
+    let out_summary = out_result
+        .map_err(|_| "stdout capture thread panicked".to_string())?
+        .map_err(|err| format!("stdout capture failed: {err}"))?;
+    let err_summary = err_result
+        .map_err(|_| "stderr jsonl thread panicked".to_string())?
+        .map_err(|err| format!("stderr jsonl forwarding failed: {err}"))?;
 
     if transport_mode == TransportMode::Perf {
         let mut summary = out_summary.perf_session;
@@ -1573,12 +1580,12 @@ fn run_with_raw_capture(
         None
     };
 
-    let mut child = command
+    command
         .stdin(Stdio::inherit())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| format!("failed to run docker compose: {err}"))?;
+        .stderr(Stdio::piped());
+    let mut child =
+        start_run(&mut command).map_err(|err| format!("failed to run docker compose: {err}"))?;
 
     let stdout = child
         .stdout
@@ -1632,19 +1639,17 @@ fn run_with_raw_capture(
         )
     });
 
-    let status = child
-        .wait()
+    let status = wait_for_run(&mut child)
         .map_err(|err| format!("failed waiting for docker compose: {err}"))?;
+    let (out_result, err_result) = (out_handle.join(), err_handle.join());
+    end_if_stopped();
 
-    let out_result = out_handle
-        .join()
-        .map_err(|_| "stdout forwarding thread panicked".to_string())?;
-    out_result.map_err(|err| format!("stdout forwarding failed: {err}"))?;
-
-    let err_result = err_handle
-        .join()
-        .map_err(|_| "stderr forwarding thread panicked".to_string())?;
-    err_result.map_err(|err| format!("stderr forwarding failed: {err}"))?;
+    out_result
+        .map_err(|_| "stdout forwarding thread panicked".to_string())?
+        .map_err(|err| format!("stdout forwarding failed: {err}"))?;
+    err_result
+        .map_err(|_| "stderr forwarding thread panicked".to_string())?
+        .map_err(|err| format!("stderr forwarding failed: {err}"))?;
 
     if let Some(intelligence) = intelligence {
         if let Err(err) = intelligence.finish(exit_code(&status), exit_signal_label(&status)) {
@@ -1683,12 +1688,10 @@ fn exit_code(status: &ExitStatus) -> i32 {
 }
 
 fn run_without_log(mut command: Command) -> Result<i32, String> {
-    let status = command
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()
+    let status = start_run(&mut command)
+        .and_then(|mut run| wait_for_run(&mut run))
         .map_err(|err| format!("failed to run docker compose: {err}"))?;
+    end_if_stopped();
     Ok(exit_code(&status))
 }
 
@@ -1963,8 +1966,9 @@ fn run_demo(demo_args: DemoArgs) -> Result<i32, String> {
 fn run_cli(cli_args: CliArgs, project_dir: PathBuf) -> Result<i32, String> {
     let run_plan = ResolvedRunPlan::resolve(&cli_args, &project_dir)?;
     run_plan.maybe_report_runtime_assets();
-    if !run_plan.build_image(&project_dir)?.success() {
-        eprintln!("docker compose could not build the tracing image; the command was not started");
+    // Printed here, because `main_entry` adds the usage to an error.
+    if let Err(reason) = run_plan.build_image(&project_dir) {
+        eprintln!("{reason}");
         return Ok(TRACKER_FAILED);
     }
     let command = run_plan.build_command(&cli_args, &project_dir);
