@@ -8,7 +8,7 @@ function traceModel() {
   const width = 720, height = 500, strands = 40;
   const paper = "#f7f9fc", blue = "#174fe4", indigo = "#0e2ebf", orange = "#e44c0a";
   const ends = [[528, 110], [528, 390]];
-  let network = true, selected = 1;
+  let network = false, selected = 1;
   const color = lane => lane === 0 ? indigo : network ? blue : orange;
 
   // u = progress from the worker to a result, q = position across one ribbon.

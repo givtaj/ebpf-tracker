@@ -51,14 +51,14 @@ function excerpt(sample) {
 const stories = {
   retry: {
     events: excerpt(retrySample), targets: [1, 3], title: ["One request.", "Two attempts."],
-    question: "See which files your container opens and where it connects. Here, a Node API writes 179 bytes to the same address twice, 6 ms apart.",
+    question: "A Node API writes 179 bytes to the same address twice, 6 ms apart.",
     origin: "Test capture", label: "Network calls",
     context: "In this test, a mock email provider dropped the first reply to POST /notify. The API retried. The trace has no request IDs.",
     timing: "From api-perrequest.jsonl. Playback is slowed down. Times start at capture."
   },
   file: {
     events: excerpt(fileSample), targets: [0, 1], title: ["One worker.", "Two opens."],
-    question: "An Axum worker opens a control file, then tries a second path. What did Linux return?",
+    question: "Find out which file a containerized Rust API tried to open and what Linux returned. In this synthetic example, an Axum worker opens a control file, then tries a second path.",
     origin: "Synthetic data", label: "File opens",
     context: "This two-event example ships with the host CLI. Explore it here or replay it offline.",
     timing: "Times are relative to session start. The opens are 100 ms apart. Their durations are unknown. Playback is slowed down."
@@ -377,7 +377,7 @@ function mountExplorer() {
     toastTimer = setTimeout(() => { toast.textContent = ""; }, 2500);
   }));
 
-  loadStory("retry", "all", false);
+  loadStory("file", "all", false);
   document.body.classList.add("ready");
   if (typeof traceModel === "function" && "ResizeObserver" in window) {
     document.body.classList.remove("no-model");
