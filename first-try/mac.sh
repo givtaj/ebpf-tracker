@@ -48,6 +48,8 @@ else
   run ls -l ~/Downloads
   find ~/Downloads -name 'ebpf-tracker*' -maxdepth 1 -exec xattr -l {} \;
   osascript -e 'quit app "Safari"'; mv ~/Downloads/ebpf-tracker* ~/Downloads/SHA256SUMS* ~/safari/ 2>/dev/null
+  tar -xzf ~/safari/"$name.tar.gz" -C ~/safari 2>/dev/null || tar -xf ~/safari/"$name.tar" -C ~/safari 2>/dev/null
+  echo "marks on the program from Safari: $(xattr ~/safari/"$name"/ebpf-tracker 2>&1 | tr '\n' ' ')"
   step "B4. The same clicks in Chrome"
   window=1 python3 "$kit/browser.py" "$pictures" open=https://github.com/givtaj/ebpf-tracker "click=Install the host CLI" \
     "click=alpha.8 release" scroll=Assets "click=$name.tar.gz" "click=SHA256SUMS" wait=8
@@ -85,11 +87,13 @@ else
 fi
 step "B11 to B15. The example"
 bash "$kit/look.sh" "$kit" "$pictures"
+pgrep -x Safari >/dev/null && echo "a browser opened by itself, with: $(limit 30 osascript -e 'tell application "Safari" to get URL of every document' 2>&1)" || echo "no browser opened by itself"
 echo "from B2 to here: $(($(date +%s) - begin)) s"
 
 if [ "$way" = browser ]; then
   step "The other way to unpack: a double click"
-  mkdir ~/double && mv "/tmp/$name.tar.gz" ~/double/ && open ~/double/"$name.tar.gz"; sleep 10
+  mkdir ~/double && mv "/tmp/$name.tar.gz" ~/double/ ; echo "marks on the archive: $(xattr ~/double/"$name.tar.gz" | tr '\n' ' ')"
+  open ~/double/"$name.tar.gz"; sleep 10
   run ls -l ~/double
   echo "marks on the program: $(xattr ~/double/"$name"/ebpf-tracker 2>&1 | tr '\n' ' ')"
   step "What macOS wrote about it"

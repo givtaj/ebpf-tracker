@@ -24,10 +24,10 @@ curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | bas
 export NVM_DIR="$HOME/.nvm"; . "$NVM_DIR/nvm.sh"
 run command -v nvm
 step "S7. The LTS version"
-nvm install --lts 2>&1 | tail -3
+nvm install --lts >/tmp/nvm.txt 2>&1; tail -3 /tmp/nvm.txt # not in a pipe: it has to change this shell
 run node --version
 run command -v node
-apt-cache show libatomic1 | grep -m1 '^Task' | cut -c1-120 || echo "libatomic1 is not part of a new Ubuntu"
+echo "it needs: $(ldd "$(command -v node)" | grep -o 'libatomic[^ ]*' || echo 'no libatomic')"
 step "S8 to S10. The example once more"
 cd "$name" || exit 1
 bash "$kit/look.sh" "$kit" "$pictures"
