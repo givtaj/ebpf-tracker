@@ -22,6 +22,11 @@ if [ -z "$address" ]; then
   exit 1
 fi
 [ -z "$DISPLAY" ] || echo "opened by itself: $(sleep 5; pgrep -af "$address" | grep -v pgrep | cut -c1-120 | head -2)"
+if declare -F screen >/dev/null; then # on a Mac: the page that opened by itself, with clicks on its words
+  sleep 12; screen by-itself
+  press by-itself "Inspect failed file opens" 3; screen by-itself-inspect
+  press by-itself-inspect "Compare with control" 3; screen by-itself-compare
+fi
 page=0
 for browser in ${BROWSERS:-chrome}; do
   echo "--- in $browser"

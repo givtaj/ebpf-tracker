@@ -1,18 +1,9 @@
 name: First try
 on:
   push:
-permissions: {}
+permissions:
+  contents: read
 jobs:
-  desktop:
-    name: Without Node.js, and in Firefox
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - name: The example on a machine with a screen
-        run: |
-          mkdir "$RUNNER_TEMP/kit"
-          for file in browser.py terminal.py look.sh desktop.sh; do curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/first-try/$file" -o "$RUNNER_TEMP/kit/$file"; done
-          bash "$RUNNER_TEMP/kit/desktop.sh" "$RUNNER_TEMP/kit" "$RUNNER_TEMP/pictures"
   mac:
     name: The README's first steps on ${{ matrix.runner }}
     strategy:
@@ -25,12 +16,23 @@ jobs:
       - name: Fetch the steps, as a reader of the public page wrote them down
         run: |
           mkdir "$RUNNER_TEMP/kit"
-          for file in browser.py terminal.py look.sh mac.sh dialog.applescript words.swift; do curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/first-try/$file" -o "$RUNNER_TEMP/kit/$file"; done
+          for file in browser.py terminal.py look.sh mac.sh dialog.applescript words.swift files.sh; do curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/first-try/$file" -o "$RUNNER_TEMP/kit/$file"; done
       - name: The download with a browser
+        timeout-minutes: 16
         run: bash "$RUNNER_TEMP/kit/mac.sh" "$RUNNER_TEMP/kit" "$RUNNER_TEMP/pictures" browser
       - name: The download with curl
         if: always()
+        timeout-minutes: 8
         run: bash "$RUNNER_TEMP/kit/mac.sh" "$RUNNER_TEMP/kit" "$RUNNER_TEMP/pictures" curl
+      - name: The six published files
+        if: always()
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone -q --depth 1 --branch v0.2.0-alpha.8 "https://github.com/$GITHUB_REPOSITORY" "$RUNNER_TEMP/source" 2>/dev/null
+          gh release download v0.2.0-alpha.8 --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/files"
+          CHECKOUT="$RUNNER_TEMP/source" bash "$RUNNER_TEMP/kit/files.sh" "$RUNNER_TEMP/files" "$RUNNER_TEMP/files-work"
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@v7

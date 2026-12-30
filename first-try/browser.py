@@ -35,7 +35,11 @@ for _ in range(50):
         break
     except OSError:
         time.sleep(0.2)
-session = "/session/" + call("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": name, **wanted}}})["sessionId"]
+try:
+    session = "/session/" + call("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": name, **wanted}}})["sessionId"]
+except RuntimeError:
+    driver.terminate()
+    raise
 seen = lambda: call("POST", session + "/execute/sync", {"script": "return document.body.innerText", "args": []})
 failed = number = 0
 

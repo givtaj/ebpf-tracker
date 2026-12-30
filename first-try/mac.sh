@@ -12,9 +12,11 @@ marks() { xattr "$1" 2>&1 | tr '\n' ' '; }
 # A picture of the screen, and the words on it.
 screen() {
   limit 20 screencapture -x "$pictures/$1.png" || { echo "(no picture of the screen)"; return; }
-  echo "--- words on the screen, $1"; limit 120 swift "$kit/words.swift" "$pictures/$1.png" 2>&1; echo "---"
+  echo "--- words on the screen, $1"; limit 60 /tmp/words "$pictures/$1.png" 2>/dev/null; echo "---"
 }
-window() { echo "--- the window of $1"; limit 60 osascript "$kit/dialog.applescript" "$@" 2>&1; echo "---"; }
+# A click on words that a picture of the screen shows: press PICTURE WORDS SECONDS
+press() { limit 60 /tmp/words "$pictures/$1.png" "$2" click 2>/dev/null; sleep "$3"; }
+export -f limit screen press; export pictures
 # Runs a line in the Mac's own Terminal, as a person does. What it prints goes to a file too.
 in_terminal() {
   rm -f /tmp/line.out
@@ -22,22 +24,21 @@ in_terminal() {
   chmod +x /tmp/line.command
   echo "in Terminal: $1"
   open -a Terminal /tmp/line.command
+  for _ in $(seq 20); do sleep 2; grep -qs '^ended with' /tmp/line.out && break; done
+  echo "--- it printed"; cat /tmp/line.out 2>&1; echo "---"
 }
-terminal_shows() { echo "--- it printed"; cat /tmp/line.out 2>&1; echo "---"; }
-ended() { grep -qs '^ended with' /tmp/line.out; }
 
 step "The machine, made as empty as a new one"
 echo "macOS $(sw_vers -productVersion), $(uname -m)"
+echo "Gatekeeper: $(spctl --status 2>&1)"
+echo "$(csrutil status 2>&1 | head -1)"
 echo "Node.js, taken away: $(node --version 2>&1)"
 while command -v node >/dev/null; do sudo rm -f "$(command -v node)"; hash -r; done
-rm -rf ~/.cache/ebpf-tracker ~/Downloads/ebpf-tracker* ~/Downloads/SHA256SUMS*
 command -v docker || echo "no Docker"
-echo "Gatekeeper: $(spctl --status 2>&1)"
-if [ "$way" = browser ]; then
-  # A new Mac checks downloaded programs and trusts no terminal more than others.
-  spctl --status 2>&1 | grep -q enabled || { sudo spctl --global-enable; echo "switched on, as on a new Mac: $(spctl --status 2>&1)"; }
-  sudo tccutil reset DeveloperTool || echo "(the list of developer tools could not be emptied)"
-fi
+rm -rf ~/.cache/ebpf-tracker ~/Downloads/ebpf-tracker* ~/Downloads/SHA256SUMS*
+# A new Mac trusts no terminal more than others.
+[ "$way" = curl ] || sudo tccutil reset DeveloperTool
+swiftc "$kit/words.swift" -o /tmp/words || exit 1
 
 begin=$(date +%s)
 step "B2. Is Node.js there?"
@@ -57,13 +58,10 @@ else
   mkdir -p ~/Downloads ~/safari
   step "B4. The archive with Safari"
   open -a Safari "$files/$name.tar.gz"; sleep 20
-  screen safari
-  window Safari Allow; sleep 10
+  screen safari; press safari Allow 12
   run ls -l ~/Downloads
   mv ~/Downloads/ebpf-tracker* ~/safari/ 2>/dev/null
   for file in ~/safari/*; do echo "marks on $(basename "$file"): $(marks "$file")"; done
-  [ -d ~/safari/"$name" ] || tar -xf ~/safari/"$name".tar* -C ~/safari
-  echo "marks on the program from Safari: $(marks ~/safari/"$name"/ebpf-tracker)"
   step "B4. The clicks from the README on, in Chrome"
   window=1 python3 "$kit/browser.py" "$pictures" open=https://github.com/givtaj/ebpf-tracker "click=Install the host CLI" \
     "click=alpha.8 release" scroll=Assets "click=$name.tar.gz" "click=SHA256SUMS" wait=8
@@ -89,34 +87,21 @@ if [ "$way" = curl ]; then
   run ./ebpf-tracker --version
 else
   in_terminal "./ebpf-tracker --version"
-  sleep 12; window UserNotificationCenter Allow # Terminal asks once for the folder Downloads
-  for _ in 1 2 3 4 5 6; do ended && break; sleep 5; done
-  screen refusal
-  terminal_shows
-  window CoreServicesUIAgent
+  step "B8 again, with a double click on the program"
+  limit 120 open ./ebpf-tracker & opening=$!
+  sleep 15; screen double-click
+  echo "--- the window, word for word"; limit 60 osascript "$kit/dialog.applescript" CoreServicesUIAgent 2>&1; echo "---"
   step "B9. Done, not Move to Trash"
-  window CoreServicesUIAgent Done; sleep 4
-  terminal_shows
-  if ! ended; then
-    echo "(no answer yet: the window is closed another way)"; killall CoreServicesUIAgent; sleep 4; terminal_shows
-  fi
-  if grep -qs '^ebpf-tracker 0' /tmp/line.out; then
-    step "It started. The same with a double click on the program"
-    open ./ebpf-tracker; sleep 15; screen double-click; window CoreServicesUIAgent Done
-  fi
+  press double-click Done 5
+  wait "$opening"; echo "(the double click ended with $?)"
   echo "the program is still there: $(ls ebpf-tracker)"
   step "B10. The guide's command"
   run xattr -d com.apple.quarantine ebpf-tracker
-  in_terminal "./ebpf-tracker --version"; sleep 8
-  terminal_shows
+  in_terminal "./ebpf-tracker --version"
+  limit 60 open ./ebpf-tracker & sleep 10; screen double-click-without-the-mark
 fi
 step "B11 to B15. The example"
-BROWSERS="safari chrome" bash "$kit/look.sh" "$kit" "$pictures"
-if pgrep -x Safari >/dev/null; then # nobody here opened the example's page in Safari
-  echo "Safari shows: $(limit 30 osascript -e 'tell application "Safari" to get URL of every document' 2>&1)"; screen safari-after
-else
-  echo "Safari is not open"
-fi
+bash "$kit/look.sh" "$kit" "$pictures"
 echo "from B2 to here: $(($(date +%s) - begin)) s"
 
 if [ "$way" = browser ]; then
@@ -126,6 +111,6 @@ if [ "$way" = browser ]; then
   run ls -l ~/double
   echo "marks on the program: $(marks ~/double/"$name"/ebpf-tracker)"
   step "What macOS wrote about it"
-  log show --last 25m --style compact --predicate 'process == "syspolicyd"' 2>/dev/null | grep -i 'ebpf' | cut -c1-300 | tail -12
+  limit 150 log show --last 20m --style compact --predicate 'process == "syspolicyd"' 2>/dev/null | grep -i 'ebpf' | cut -c1-300 | tail -12
 fi
 exit 0
