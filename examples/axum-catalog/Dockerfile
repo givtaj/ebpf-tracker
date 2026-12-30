@@ -8,12 +8,12 @@ RUN test "$(dpkg --print-architecture)" = amd64 && cargo build --release --locke
 FROM docker.io/library/debian:bookworm-slim@sha256:99c0b25c46d0214d5a2091092e7908907dcaecd6a962cde0ac700acee222b6f3
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY debian.sources /etc/apt/sources.list.d/debian.sources
-ADD --checksum=sha256:9afebdefb2c45cec97f240c556480f7698f69c9ce308538e9c1311ac38430f47 \
-    https://github.com/givtaj/ebpf-tracker/releases/download/v0.2.0-alpha.7/ebpf-tracker-runtime_0.2.0-alpha.7_amd64.deb /tmp/runtime.deb
+ADD --checksum=sha256:7e5aeacaef3c8fe79edb579b79e04cceead1446f84ccec6a569495cca59263a2 \
+    https://github.com/givtaj/ebpf-tracker/releases/download/v0.2.0-alpha.8/ebpf-tracker-runtime_0.2.0-alpha.8_amd64.deb /tmp/runtime.deb
 RUN test "$(dpkg --print-architecture)" = amd64 \
     && apt-get update \
     && apt-get install -y --no-install-recommends /tmp/runtime.deb bpftrace=0.17.0-1 \
-    && test "$(dpkg-query -W -f='${Version}' ebpf-tracker-runtime)" = '0.2.0~alpha.7' \
+    && test "$(dpkg-query -W -f='${Version}' ebpf-tracker-runtime)" = '0.2.0~alpha.8' \
     && rm -rf /var/lib/apt/lists/* /tmp/runtime.deb \
     && groupadd --gid 10001 catalog \
     && useradd --uid 10001 --gid catalog --no-create-home --shell /usr/sbin/nologin catalog \

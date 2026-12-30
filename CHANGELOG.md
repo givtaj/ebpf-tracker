@@ -8,6 +8,12 @@ This file tracks notable repo changes in progress on this branch.
 
 - The live checks and the Linux jobs of the release now run on Ubuntu 26.04 machines, and the message that refuses a host kernel names `ubuntu-26.04`. The Linux CLI archive is built on Debian 12, so it needs the same glibc as before, 2.34 or newer. Every outside action in the workflows is pinned to a full commit.
 
+### Fixed
+
+- With `--emit jsonl` and the default transport, what the traced program prints no longer changes the JSON lines on `stdout`. Text without a line end, such as a progress display, used to swallow the next record without a count, and a program line such as `@total: 7` was read as a trace total. Program output still goes to `stderr`, and a terminal now shows it at once, also a question that waits for its answer. The fix is in the tracing image. If you use a compose file of your own, through `EBPF_TRACKER_COMPOSE_FILE` or as `docker-compose.bpftrace.yml` in the current folder, put the new `scripts/exec-target-from-env.rs` into its folder.
+- The session log now holds whole lines. Program output could land between a record and its line end, and a record could land behind text without a line end. A replay of the log could then skip that record.
+- `--dashboard` and `cargo viewer -- <command>` no longer drop options of your command. They used to remove every `--emit`, so `ebpf-tracker --dashboard cargo rustc -- --emit asm` ran `cargo rustc --`. `cargo viewer` also keeps an `--emit raw` given to `ebpf-tracker` itself, which the viewer cannot read, so leave that out.
+
 ## v0.2.0-alpha.8 - 2026-12-28
 
 ### Added
@@ -33,6 +39,10 @@ This file tracks notable repo changes in progress on this branch.
 - The "Failed to start" link in the session overview no longer shows `&amp;` and similar in its tooltip.
 - Replaying a session `.log` no longer counts program output that starts with `{` as a skipped line, such as a line of pretty-printed application JSON. It now counts a line that is valid JSON and names a record type but is not a valid record, which it used to pass over, and it reads a record behind a prefix such as `app-1  | `, which it used to drop without a count.
 - A SIGINT or SIGTERM sent to the CLI alone now reaches the viewer it started (`replay`, `--dashboard` and `cargo viewer`), so a script or a process supervisor that stops the CLI no longer leaves the viewer listening. The CLI waits for the viewer to close and then ends by the same signal, as before. A second signal ends it at once. With `--dashboard`, the signal does not reach the `docker compose run` behind it, so nothing tells the traced program to stop.
+
+### Verification
+
+- The catalog example now uses alpha.8. Its workflow downloaded the published amd64 package, checked its SHA-256 and recorded two sessions with it on a native amd64 runner. [Verification record](docs/alpha-validation.md#published-alpha8--2026-12-29)
 
 ## v0.2.0-alpha.7 - 2026-12-19
 

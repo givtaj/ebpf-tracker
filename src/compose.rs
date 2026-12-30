@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::runtime::{configure_runtime_command, RuntimeProfile};
-use crate::{interactive_pty_enabled, TransportMode, INTERACTIVE_PTY_ENV_NAME};
+use crate::{interactive_pty_enabled, EmitMode, TransportMode, INTERACTIVE_PTY_ENV_NAME};
 
 const COMPOSE_SERVICE: &str = "bpftrace";
 
@@ -12,6 +12,7 @@ pub(crate) struct ComposeRunConfig<'a> {
     pub(crate) project_dir: &'a Path,
     pub(crate) runtime_profile: RuntimeProfile,
     pub(crate) transport_mode: TransportMode,
+    pub(crate) emit_mode: EmitMode,
     pub(crate) extra_env: &'a [(String, String)],
     pub(crate) probe_file: Option<&'a str>,
     pub(crate) perf_events: Option<&'a str>,
@@ -59,6 +60,9 @@ pub(crate) fn build_compose_command(config: ComposeRunConfig<'_>) -> Command {
         "EBPF_TRACKER_TRANSPORT={}",
         config.transport_mode.as_str()
     ));
+    command
+        .arg("-e")
+        .arg(format!("EBPF_TRACKER_EMIT={}", config.emit_mode.as_str()));
     configure_runtime_command(&mut command, config.project_dir, config.runtime_profile);
 
     if let Some(probe_file) = config.probe_file {
@@ -93,7 +97,7 @@ mod tests {
     use super::{build_compose_command, ComposeRunConfig};
     use crate::{
         runtime::{container_cargo_home_dir, container_cargo_target_dir, RuntimeProfile},
-        TransportMode,
+        EmitMode, TransportMode,
     };
     use std::path::Path;
 
@@ -107,6 +111,7 @@ mod tests {
             project_dir: Path::new("/workspace/demo"),
             runtime_profile: RuntimeProfile::Rust,
             transport_mode: TransportMode::Bpftrace,
+            emit_mode: EmitMode::Jsonl,
             extra_env: &extra_env,
             probe_file: Some("/probes/custom.bt"),
             perf_events: None,
@@ -130,6 +135,8 @@ mod tests {
                 "--rm".to_string(),
                 "-e".to_string(),
                 "EBPF_TRACKER_TRANSPORT=bpftrace".to_string(),
+                "-e".to_string(),
+                "EBPF_TRACKER_EMIT=jsonl".to_string(),
                 "-e".to_string(),
                 format!(
                     "CARGO_HOME={}",
