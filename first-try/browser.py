@@ -2,7 +2,7 @@
 #   python3 browser.py PICTURES ACTION...
 # Actions: open=ADDRESS  click=WORDS  see=WORDS  wait=SECONDS  text (print what a person sees)
 # window=1 in the environment shows a real window; without it Chrome runs without one.
-import base64, json, os, subprocess, sys, time, urllib.request
+import base64, json, os, subprocess, sys, time, urllib.error, urllib.request
 
 pictures, actions = sys.argv[1], sys.argv[2:]
 os.makedirs(pictures, exist_ok=True)
@@ -11,8 +11,11 @@ driver = subprocess.Popen([os.path.join(os.environ["CHROMEWEBDRIVER"], "chromedr
 def call(method, path, body=None):
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request("http://127.0.0.1:9515" + path, data, {"Content-Type": "application/json"}, method=method)
-    with urllib.request.urlopen(request, timeout=60) as answer:
-        return json.load(answer)["value"]
+    try:
+        with urllib.request.urlopen(request, timeout=60) as answer:
+            return json.load(answer)["value"]
+    except urllib.error.HTTPError as error:
+        raise RuntimeError(json.load(error)["value"]["message"].splitlines()[0]) from None
 
 for _ in range(50):
     try:
@@ -51,13 +54,18 @@ try:
         elif kind == "text":
             print("--- what a person sees\n" + "\n".join(line for line in seen().splitlines() if line.strip()) + "\n---")
         elif kind == "click":
-            element = find(words)
-            if element:
-                call("POST", session + f"/element/{element}/click", {})
-                print("clicked:", words)
-            else:
-                failed += 1
-                print("NOTHING TO CLICK:", words)
+            element, problem = find(words), "not on the page"
+            for _ in range(5 if element else 0):
+                call("POST", session + "/execute/sync", {"script": "arguments[0].scrollIntoView({block: 'center'})", "args": [{"element-6066-11e4-a52e-4f735466cecf": element}]})
+                time.sleep(0.5)
+                try:
+                    call("POST", session + f"/element/{element}/click", {})
+                    problem = None
+                    break
+                except RuntimeError as error:
+                    problem = error
+            failed += problem is not None
+            print("clicked:" if problem is None else "NOT CLICKED:", words, problem or "")
         elif kind == "see":
             there = any(words in seen() or time.sleep(0.2) for _ in range(50))
             failed += not there

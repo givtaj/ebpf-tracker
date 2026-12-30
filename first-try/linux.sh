@@ -8,7 +8,7 @@ run() { echo "\$ $*"; "$@"; local code=$?; [ "$code" = 0 ] || echo "(ended with 
 
 step "The machine, made as empty as a new one"
 . /etc/os-release
-echo "$PRETTY_NAME, $(uname -m), $(ldd --version | head -1)"
+echo "$PRETTY_NAME, $(uname -m), $(ldd --version 2>/dev/null | head -1)"
 echo "GitHub's own Node.js, taken away: $(node --version)"
 while command -v node >/dev/null; do sudo rm -f "$(command -v node)"; hash -r; done
 sudo systemctl stop docker.socket docker 2>/dev/null
@@ -52,4 +52,4 @@ bash "$kit/look.sh" "$kit" "$pictures"
 echo "from A2 to here: $(($(date +%s) - begin)) s"
 
 step "Once more without any network"
-sudo unshare --net bash -c "ip link set lo up; sudo -u $(id -un) env HOME=$HOME CHROMEWEBDRIVER=$CHROMEWEBDRIVER bash '$kit/look.sh' '$kit' '$pictures/offline' 2>&1" | grep -E 'RESULT|seen:|NOT SEEN|clicked|NOTHING|ended with|answers|rror'
+sudo unshare --net bash -c "ip link set lo up; sudo -u $(id -un) env HOME=$HOME CHROMEWEBDRIVER=$CHROMEWEBDRIVER bash '$kit/look.sh' '$kit' '$pictures/offline' 2>&1" | grep -E 'RESULT|seen:|NOT SEEN|clicked|NOT CLICKED|ended with|answers|rror'
