@@ -7,6 +7,8 @@ The Axum-on-Docker alpha records selected system calls from one API process tree
 during a development or CI session. Save the trace as JSON Lines and inspect it
 locally after the container stops. [Download alpha.8](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.8)
 
+Free and open source.
+
 ## Try a missing-file investigation
 
 With the alpha.8 host CLI on your PATH and Node.js installed, run this from
@@ -128,3 +130,10 @@ See [Architecture](./architecture.md) for the data flow and trust boundaries.
 - [External Rust project walkthrough](./docs/trace-payment-engine.md)
 - [Customer workflow checks](./docs/customer-ux-e2e.md)
 - [Contributing](./CONTRIBUTING.md) · [Security](./SECURITY.md) · [Release process](./RELEASE.md)
+
+## Questions and problems
+
+[Open an issue on GitHub](https://github.com/givtaj/ebpf-tracker/issues/new/choose). Everyone can
+read it, so leave out passwords and private data.
+
+We read every message, but we can't promise an answer or a date.
