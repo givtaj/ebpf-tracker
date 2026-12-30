@@ -1,6 +1,6 @@
 #!/bin/bash
 # A first try of alpha.8 on a new Mac with Apple Silicon: the steps of a reader who had only the README.
-#   bash mac.sh KIT PICTURES browser|curl
+#   bash mac.sh KIT PICTURES safari|curl
 kit=$1 pictures=$2/$3 way=$3
 name=ebpf-tracker-v0.2.0-alpha.8-aarch64-apple-darwin
 files=https://github.com/givtaj/ebpf-tracker/releases/download/v0.2.0-alpha.8
@@ -33,7 +33,6 @@ echo "macOS $(sw_vers -productVersion), $(uname -m)"
 echo "Gatekeeper: $(spctl --status 2>&1)"
 echo "$(csrutil status 2>&1 | head -1)"
 echo "Safari $(defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString 2>&1)"
-sudo safaridriver --enable || echo "(Safari's driver could not be switched on)"
 echo "Node.js, taken away: $(node --version 2>&1)"
 while command -v node >/dev/null; do sudo rm -f "$(command -v node)"; hash -r; done
 command -v docker || echo "no Docker"
@@ -57,34 +56,30 @@ if [ "$way" = curl ]; then
   run curl -fsSLO "$files/$name.tar.gz"
   run curl -fsSLO "$files/SHA256SUMS"
 else
-  mkdir -p ~/Downloads ~/safari
-  step "B1. The README in Safari"
-  open -a Safari https://github.com/givtaj/ebpf-tracker; sleep 20
-  screen safari-readme
-  step "B4. The archive with Safari"
+  mkdir -p ~/Downloads && cd ~/Downloads || exit 1
+  step "B4. Both files with Safari"
   open -a Safari "$files/$name.tar.gz"; sleep 10
-  screen safari; press safari Allow 20
-  screen safari-allowed
-  run ls -l ~/Downloads
-  mv ~/Downloads/ebpf-tracker* ~/safari/ 2>/dev/null
-  for file in ~/safari/*; do echo "marks on $(basename "$file"): $(marks "$file")"; done
-  step "B4. The clicks from the README on, in Chrome"
-  window=1 python3 "$kit/browser.py" "$pictures" open=https://github.com/givtaj/ebpf-tracker "click=Install the host CLI" \
-    "click=alpha.8 release" scroll=Assets "click=$name.tar.gz" "click=SHA256SUMS" wait=8
+  screen safari; press safari Allow 15
+  open -a Safari "$files/SHA256SUMS"; sleep 10
   step "B5. The folder"
-  cd ~/Downloads || exit 1
   run ls -l
 fi
-[ -s "$name.tar.gz" ] || { echo "RESULT: the archive did not arrive"; exit 1; }
-echo "marks on the archive: $(marks "$name.tar.gz")"
-
+archive=$name.tar.gz
 step "B6. Compare the digest"
-run shasum -a 256 "$name.tar.gz"
+run shasum -a 256 "$archive"
 run cat SHA256SUMS
+if [ ! -e "$archive" ]; then # the reader's next steps with the file that Safari left
+  run ls
+  archive=$name.tar
+  run shasum -a 256 "$archive"
+  grep -q "$(shasum -a 256 "$archive" | cut -c1-64)" SHA256SUMS && echo "this digest is in SHA256SUMS" || echo "this digest is in no line of SHA256SUMS"
+fi
+[ -s "$archive" ] || { echo "RESULT: the archive did not arrive"; exit 1; }
+echo "marks on the archive: $(marks "$archive")"
 step "B7. Unpack"
-run tar -xzf "$name.tar.gz"
+run tar -xzf "$archive"
 run ls
-[ "$way" = curl ] || { mkdir ~/double && cp -p "$name.tar.gz" ~/double/; } # for the double click below
+[ "$way" = curl ] || { mkdir ~/double && cp -p "$archive" ~/double/; } # for the double click below
 cd "$name" || exit 1
 run ls -l
 echo "marks on the program: $(marks ebpf-tracker)"
@@ -96,7 +91,6 @@ else
   step "B8 again, with a double click on the program"
   limit 120 open ./ebpf-tracker & opening=$!
   sleep 15; screen double-click
-  echo "--- the window, word for word"; limit 60 osascript "$kit/dialog.applescript" CoreServicesUIAgent 2>&1; echo "---"
   step "B9. Done, not Move to Trash"
   press double-click Done 5
   wait "$opening"; echo "(the double click ended with $?)"
@@ -107,16 +101,13 @@ else
   limit 60 open ./ebpf-tracker & sleep 10; screen double-click-without-the-mark
 fi
 step "B11 to B15. The example"
-BROWSERS="safari chrome" bash "$kit/look.sh" "$kit" "$pictures"
+bash "$kit/look.sh" "$kit" "$pictures"
 echo "from B2 to here: $(($(date +%s) - begin)) s"
 
-if [ "$way" = browser ]; then
+if [ "$way" = safari ]; then
   step "The other way to unpack: a double click"
-  echo "marks on the archive: $(marks ~/double/"$name.tar.gz")"
-  open ~/double/"$name.tar.gz"; sleep 12
+  open ~/double/"$archive"; sleep 12
   run ls -l ~/double
   echo "marks on the program: $(marks ~/double/"$name"/ebpf-tracker)"
-  step "What macOS wrote about it"
-  limit 150 log show --last 20m --style compact --predicate 'process == "syspolicyd"' 2>/dev/null | grep -i 'ebpf' | cut -c1-300 | tail -12
 fi
 exit 0

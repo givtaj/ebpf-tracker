@@ -1,28 +1,33 @@
 name: First try
 on:
   push:
-permissions: {}
+permissions:
+  contents: read
 jobs:
-  webkit:
-    name: The example in WebKit, the engine of Safari
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
+  mac:
+    name: The README's first steps on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
-      - name: Open the example
+      - name: Fetch the steps, as a reader of the public page wrote them down
         run: |
-          mkdir "$RUNNER_TEMP/pictures" "$RUNNER_TEMP/webkit" && cd "$RUNNER_TEMP/webkit"
-          curl -fsSLO "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/first-try/webkit.mjs"
-          npm install --silent --no-fund playwright && npx playwright install --with-deps webkit >install.txt 2>&1 || { tail -20 install.txt; exit 1; }
-          name=ebpf-tracker-v0.2.0-alpha.8-x86_64-unknown-linux-gnu
-          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.2.0-alpha.8/$name.tar.gz" | tar -xz
-          "$name/ebpf-tracker" replay --example >screen.txt 2>&1 &
-          for _ in $(seq 50); do address=$(grep -oE 'http://[^[:space:]]+' screen.txt | head -1) && [ -n "$address" ] && break; sleep 0.2; done
-          cat screen.txt
-          node webkit.mjs "$address" "$RUNNER_TEMP/pictures"
+          mkdir "$RUNNER_TEMP/kit"
+          for file in browser.py terminal.py look.sh mac.sh words.swift; do curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/first-try/$file" -o "$RUNNER_TEMP/kit/$file"; done
+      - name: The download with Safari
+        timeout-minutes: 16
+        run: bash "$RUNNER_TEMP/kit/mac.sh" "$RUNNER_TEMP/kit" "$RUNNER_TEMP/pictures" safari
+      - name: The download with curl
+        if: always()
+        timeout-minutes: 8
+        run: bash "$RUNNER_TEMP/kit/mac.sh" "$RUNNER_TEMP/kit" "$RUNNER_TEMP/pictures" curl
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: pictures-webkit
+          name: pictures-${{ matrix.runner }}
           path: ${{ runner.temp }}/pictures
           retention-days: 30
