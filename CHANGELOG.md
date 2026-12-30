@@ -4,6 +4,10 @@ This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
 
+### Changed
+
+- The live checks and the Linux jobs of the release now run on Ubuntu 26.04 machines, and the message that refuses a host kernel names `ubuntu-26.04`. The Linux CLI archive is built on Debian 12, so it needs the same glibc as before, 2.34 or newer. Every outside action in the workflows is pinned to a full commit.
+
 ## v0.2.0-alpha.8 - 2026-12-28
 
 ### Added
@@ -18,7 +22,6 @@ This file tracks notable repo changes in progress on this branch.
 - The viewer answers only requests made to its own address: `localhost`, an IP address or the name given with `--host`. Under any other name it returns 403, so open a viewer on another machine by that machine's IP address. In a browser, only the viewer's own page can control a replay. [Bind and browser behavior](crates/ebpf-tracker-viewer/README.md#bind-and-browser-behavior)
 - The tracing image is built in a step of its own before the command starts. Its output goes to `stderr` and is no longer in the session log. When the build fails, no session log is written.
 - An unknown option before the command is now an error that names it, with exit status 125. Before, `ebpf-tracker` took it for the command, built the image and ended with 127.
-- The live checks and the Linux jobs of the release now run on Ubuntu 26.04 machines, and the message that refuses a host kernel names `ubuntu-26.04`. The Linux CLI archive is built on Debian 12, so it needs the same glibc as before, 2.34 or newer. Every outside action in the workflows is pinned to a full commit.
 
 ### Removed
 
