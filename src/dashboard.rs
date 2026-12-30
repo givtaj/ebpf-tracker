@@ -9,6 +9,7 @@ use crate::{
     CliArgs, DashboardOptions, DemoArgs, EmitMode, INTERACTIVE_PTY_ENV_NAME, TRACKER_FAILED,
 };
 
+/// The viewer puts `--log-enable --emit jsonl` before these.
 pub(crate) fn build_tracker_args_for_dashboard(cli_args: &CliArgs) -> Vec<String> {
     let mut args = Vec::new();
 
@@ -26,10 +27,6 @@ pub(crate) fn build_tracker_args_for_dashboard(cli_args: &CliArgs) -> Vec<String
         args.push(config_path.display().to_string());
     }
 
-    args.push("--log-enable".to_string());
-
-    args.push("--emit".to_string());
-    args.push(EmitMode::Jsonl.as_str().to_string());
     args.push("--transport".to_string());
     args.push(cli_args.transport_mode.as_str().to_string());
     args.push("--runtime".to_string());
@@ -41,12 +38,10 @@ pub(crate) fn build_tracker_args_for_dashboard(cli_args: &CliArgs) -> Vec<String
     args
 }
 
+/// The viewer puts `--log-enable --emit jsonl` after `demo`.
 pub(crate) fn build_demo_args_for_dashboard(demo_args: &DemoArgs) -> Vec<String> {
     let mut args = vec![
         "demo".to_string(),
-        "--log-enable".to_string(),
-        "--emit".to_string(),
-        EmitMode::Jsonl.as_str().to_string(),
         "--transport".to_string(),
         demo_args.transport_mode.as_str().to_string(),
     ];
