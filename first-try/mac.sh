@@ -32,6 +32,8 @@ step "The machine, made as empty as a new one"
 echo "macOS $(sw_vers -productVersion), $(uname -m)"
 echo "Gatekeeper: $(spctl --status 2>&1)"
 echo "$(csrutil status 2>&1 | head -1)"
+echo "Safari $(defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString 2>&1)"
+sudo safaridriver --enable || echo "(Safari's driver could not be switched on)"
 echo "Node.js, taken away: $(node --version 2>&1)"
 while command -v node >/dev/null; do sudo rm -f "$(command -v node)"; hash -r; done
 command -v docker || echo "no Docker"
@@ -56,9 +58,13 @@ if [ "$way" = curl ]; then
   run curl -fsSLO "$files/SHA256SUMS"
 else
   mkdir -p ~/Downloads ~/safari
+  step "B1. The README in Safari"
+  open -a Safari https://github.com/givtaj/ebpf-tracker; sleep 20
+  screen safari-readme
   step "B4. The archive with Safari"
-  open -a Safari "$files/$name.tar.gz"; sleep 20
-  screen safari; press safari Allow 12
+  open -a Safari "$files/$name.tar.gz"; sleep 10
+  screen safari; press safari Allow 20
+  screen safari-allowed
   run ls -l ~/Downloads
   mv ~/Downloads/ebpf-tracker* ~/safari/ 2>/dev/null
   for file in ~/safari/*; do echo "marks on $(basename "$file"): $(marks "$file")"; done
@@ -101,7 +107,7 @@ else
   limit 60 open ./ebpf-tracker & sleep 10; screen double-click-without-the-mark
 fi
 step "B11 to B15. The example"
-bash "$kit/look.sh" "$kit" "$pictures"
+BROWSERS="safari chrome" bash "$kit/look.sh" "$kit" "$pictures"
 echo "from B2 to here: $(($(date +%s) - begin)) s"
 
 if [ "$way" = browser ]; then
