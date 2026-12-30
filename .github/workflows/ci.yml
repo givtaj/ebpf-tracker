@@ -24,6 +24,16 @@ jobs:
           name: pictures-${{ matrix.runner }}
           path: ${{ runner.temp }}/pictures
           retention-days: 30
+  linux-again:
+    name: Ubuntu 22.04, second round
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: What the reader would do after the error
+        run: |
+          mkdir "$RUNNER_TEMP/kit"
+          for file in browser.py terminal.py look.sh linux-again.sh; do curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/first-try/$file" -o "$RUNNER_TEMP/kit/$file"; done
+          bash "$RUNNER_TEMP/kit/linux-again.sh" "$RUNNER_TEMP/kit" "$RUNNER_TEMP/pictures"
   mac:
     name: The README's first steps on a Mac, download with ${{ matrix.way }}
     strategy:

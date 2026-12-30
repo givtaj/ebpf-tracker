@@ -1,6 +1,6 @@
 # Drives the machine's own Chrome through its own chromedriver, with nothing installed.
 #   python3 browser.py PICTURES ACTION...
-# Actions: open=ADDRESS  click=WORDS  see=WORDS  wait=SECONDS  text (print what a person sees)
+# Actions: open=ADDRESS  scroll=HEADING  click=WORDS  see=WORDS  wait=SECONDS  text (print what a person sees)
 # window=1 in the environment shows a real window; without it Chrome runs without one.
 import base64, json, os, subprocess, sys, time, urllib.error, urllib.request
 
@@ -65,7 +65,12 @@ try:
                 except RuntimeError as error:
                     problem = error
             failed += problem is not None
-            print("clicked:" if problem is None else "NOT CLICKED:", words, problem or "")
+            time.sleep(1)
+            print("clicked:" if problem is None else "NOT CLICKED:", words, problem or "-> " + call("GET", session + "/url"))
+        elif kind == "scroll":
+            call("POST", session + "/execute/sync", {"script": "for (const e of document.querySelectorAll('h1,h2,h3,summary,span')) if (e.textContent.trim().startsWith(arguments[0])) { e.scrollIntoView({block: 'center'}); return }", "args": [words]})
+            time.sleep(3)
+            print("scrolled to", words)
         elif kind == "see":
             there = any(words in seen() or time.sleep(0.2) for _ in range(50))
             failed += not there

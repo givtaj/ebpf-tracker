@@ -1,9 +1,9 @@
 #!/bin/bash
-# The README's example, from the command to Ctrl-C. Run it in the unpacked folder.
+# The README's example, from the command to Ctrl-C. Run it in the unpacked folder, or with PROGRAM=ebpf-tracker elsewhere.
 #   bash look.sh KIT PICTURES
-kit=$1 pictures=$2 work=$(mktemp -d)
-echo '$ ./ebpf-tracker replay --example'
-python3 "$kit/terminal.py" "$work/screen" "$work/stop" ./ebpf-tracker replay --example >"$work/end" &
+kit=$1 pictures=$2 program=${PROGRAM:-./ebpf-tracker} work=$(mktemp -d)
+echo "\$ $program replay --example"
+python3 "$kit/terminal.py" "$work/screen" "$work/stop" "$program" replay --example >"$work/end" &
 terminal=$!
 address=
 for _ in $(seq 1 100); do

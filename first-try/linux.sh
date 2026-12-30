@@ -28,7 +28,7 @@ apt-cache policy nodejs | sed -n '2,5p'
 step "A1, A4 to A6. README, Install the host CLI, alpha.8 release, Assets"
 mkdir -p ~/Downloads
 python3 "$kit/browser.py" "$pictures" open=https://github.com/givtaj/ebpf-tracker "click=Install the host CLI" \
-  "click=alpha.8 release" "click=$name.tar.gz" "click=SHA256SUMS" wait=6
+  "click=alpha.8 release" scroll=Assets "click=$name.tar.gz" "click=SHA256SUMS" wait=6
 cd ~/Downloads || exit 1
 run ls
 if [ ! -s "$name.tar.gz" ] || [ ! -s SHA256SUMS ]; then
@@ -53,3 +53,10 @@ echo "from A2 to here: $(($(date +%s) - begin)) s"
 
 step "Once more without any network"
 sudo unshare --net bash -c "ip link set lo up; sudo -u $(id -un) env HOME=$HOME CHROMEWEBDRIVER=$CHROMEWEBDRIVER bash '$kit/look.sh' '$kit' '$pictures/offline' 2>&1" | grep -E 'RESULT|seen:|NOT SEEN|clicked|NOT CLICKED|ended with|answers|rror'
+
+step "From another folder, with the program on the PATH"
+run sudo mv ebpf-tracker /usr/local/bin/
+mkdir -p ~/elsewhere && cd ~/elsewhere || exit 1
+run pwd
+PROGRAM=ebpf-tracker bash "$kit/look.sh" "$kit" "$pictures/elsewhere" | grep -E '^\$|viewer on|RESULT|ended with'
+echo "written to the home folder: $(ls -d ~/.cache/ebpf-tracker/*)"

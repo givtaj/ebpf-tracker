@@ -50,7 +50,7 @@ else
   osascript -e 'quit app "Safari"'; mv ~/Downloads/ebpf-tracker* ~/Downloads/SHA256SUMS* ~/safari/ 2>/dev/null
   step "B4. The same clicks in Chrome"
   window=1 python3 "$kit/browser.py" "$pictures" open=https://github.com/givtaj/ebpf-tracker "click=Install the host CLI" \
-    "click=alpha.8 release" "click=$name.tar.gz" "click=SHA256SUMS" wait=8
+    "click=alpha.8 release" scroll=Assets "click=$name.tar.gz" "click=SHA256SUMS" wait=8
   step "B5. The folder"
   cd ~/Downloads || exit 1
   run ls -l
