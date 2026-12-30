@@ -3,6 +3,7 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { retry, file } = require("../../../site/explorer.js");
+const read = name => readFileSync(path.join(__dirname, "../../..", name), "utf8");
 
 test("the public missing-file story uses the bundled trace, including its control", () => {
   const fixture = path.join(__dirname, "../demo-library/axum-missing-file.jsonl");
@@ -46,7 +47,6 @@ test("site examples need no connection and point to the documented release", () 
 });
 
 test("the README's promise opens the website and is the package description", () => {
-  const read = name => readFileSync(path.join(__dirname, "../../..", name), "utf8");
   const promise = "Find out which file a containerized Rust API tried to open and what Linux returned.";
   const html = read("site/index.html");
   assert.ok(read("README.md").includes("\n" + promise + "\n"), "README.md");
@@ -57,4 +57,10 @@ test("the README's promise opens the website and is the package description", ()
   assert.ok(html.includes(">" + file.title.join("<br><span>") + "</span></h1>"), "the headline");
   assert.ok(html.includes(">" + file.question + "</p>"), "the text below the headline");
   assert.match(html, /value="file" checked/);
+});
+
+test("the README and the website's first page say who the tool is for", () => {
+  const reader = "For Rust developers whose API runs on the laptop and fails in Docker or CI.";
+  assert.ok(read("README.md").includes("\n" + reader + "\n"), "README.md");
+  assert.ok(read("site/index.html").includes(">" + reader + "</p>"), "site/index.html");
 });

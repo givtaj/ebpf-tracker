@@ -7,6 +7,7 @@ This file tracks notable repo changes in progress on this branch.
 ### Changed
 
 - The website's first lines and the package description in `Cargo.toml` are the README's promise: "Find out which file a containerized Rust API tried to open and what Linux returned." The website opens with the Axum example, and the Node example is the second one.
+- The README and the website's first page say who the tool is for: "For Rust developers whose API runs on the laptop and fails in Docker or CI."
 
 ### Fixed
 
