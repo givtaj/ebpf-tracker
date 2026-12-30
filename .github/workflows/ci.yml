@@ -3,6 +3,16 @@ on:
   push:
 permissions: {}
 jobs:
+  desktop:
+    name: Without Node.js, and in Firefox
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: The example on a machine with a screen
+        run: |
+          mkdir "$RUNNER_TEMP/kit"
+          for file in browser.py terminal.py look.sh desktop.sh; do curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/first-try/$file" -o "$RUNNER_TEMP/kit/$file"; done
+          bash "$RUNNER_TEMP/kit/desktop.sh" "$RUNNER_TEMP/kit" "$RUNNER_TEMP/pictures"
   mac:
     name: The README's first steps on ${{ matrix.runner }}
     strategy:

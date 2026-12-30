@@ -111,7 +111,7 @@ else
   terminal_shows
 fi
 step "B11 to B15. The example"
-bash "$kit/look.sh" "$kit" "$pictures"
+BROWSERS="safari chrome" bash "$kit/look.sh" "$kit" "$pictures"
 if pgrep -x Safari >/dev/null; then # nobody here opened the example's page in Safari
   echo "Safari shows: $(limit 30 osascript -e 'tell application "Safari" to get URL of every document' 2>&1)"; screen safari-after
 else

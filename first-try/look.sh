@@ -1,6 +1,6 @@
 #!/bin/bash
 # The README's example, from the command to Ctrl-C. Run it in the unpacked folder, or with PROGRAM=ebpf-tracker elsewhere.
-#   bash look.sh KIT PICTURES
+#   BROWSERS="chrome firefox safari" bash look.sh KIT PICTURES
 kit=$1 pictures=$2 program=${PROGRAM:-./ebpf-tracker} work=$(mktemp -d)
 echo "\$ $program replay --example"
 python3 "$kit/terminal.py" "$work/screen" "$work/stop" "$program" replay --example >"$work/end" &
@@ -21,12 +21,19 @@ if [ -z "$address" ]; then
   echo "RESULT: no address, so no page"
   exit 1
 fi
-python3 "$kit/browser.py" "$pictures" "open=$address" text "click=Inspect failed file opens" "see=axum-worker" \
-  "see=/data/fixture-missing-input.txt" "see=-2" "see=ENOENT" text "click=Compare with control" \
-  "see=/data/file-open-control.txt" text
-page=$?
+[ -z "$DISPLAY" ] || echo "opened by itself: $(sleep 5; pgrep -af "$address" | grep -v pgrep | cut -c1-120 | head -2)"
+page=0
+for browser in ${BROWSERS:-chrome}; do
+  echo "--- in $browser"
+  if BROWSER=$browser python3 "$kit/browser.py" "$pictures/$browser" "open=$address" text "click=Inspect failed file opens" "see=axum-worker" \
+    "see=/data/fixture-missing-input.txt" "see=-2" "see=ENOENT" text "click=Compare with control" \
+    "see=/data/file-open-control.txt" text; then
+    echo "RESULT in $browser: the page showed what the README promises"
+  else
+    echo "RESULT in $browser: something the README promises was not there"; page=1
+  fi
+done
 touch "$work/stop"; wait "$terminal"
 echo '$ Ctrl-C'; cat "$work/end"
 curl -s -m 3 -o /dev/null "$address" && echo "the page still answers" || echo "the page no longer answers"
-[ "$page" = 0 ] && echo "RESULT: the page showed what the README promises" || echo "RESULT: something the README promises was not there"
 exit "$page"
