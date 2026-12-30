@@ -61,6 +61,7 @@ h1 span { color:var(--blue) }
 .actions .primary { color:white; background:var(--blue); font-weight:590; padding:14px 22px; border-radius:10px; box-shadow:0 2px 3px #142c6b14, inset 0 1px 0 #ffffff35 }
 .primary:hover,.round:hover { background-color:#0e42c8 }
 .primary svg { width:16px; height:16px }
+.free { margin-top:18px; font-size:15px }
 .model { position:relative; aspect-ratio:720/500; width:104%; margin-left:-1%; container-type:inline-size }
 .model canvas { position:absolute; inset:0; width:100%; height:100% }
 .hot { cursor:pointer }
