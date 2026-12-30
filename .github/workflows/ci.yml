@@ -51,7 +51,6 @@ jobs:
     # Native Ubuntu 22.04 hosts avoid the known Ubuntu 24.04 Azure regression.
     runs-on: ${{ matrix.runner }}
     needs: test
-    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -194,7 +193,6 @@ jobs:
     # Keep live syscall gates off the affected 7.0.0-1017-azure kernel.
     runs-on: ubuntu-22.04
     needs: test
-    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     timeout-minutes: 60
 
     steps:
