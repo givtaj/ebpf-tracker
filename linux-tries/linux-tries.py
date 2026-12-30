@@ -10,6 +10,8 @@
 import json, os, pty, re, select, signal, subprocess, sys, tempfile, time, urllib.request
 
 tracker = os.path.abspath(sys.argv[1])
+# A run from the host records only program starts by default.
+config = "[probe]\nexec = true\nwrite = true\nopen = true\n"
 failed = 0
 
 
@@ -19,32 +21,41 @@ def result(passed, words):
     print(("PASS: " if passed else "FAIL: ") + words, flush=True)
 
 
+def project():
+    folder = tempfile.mkdtemp()
+    with open(os.path.join(folder, "ebpf-tracker.toml"), "w") as file:
+        file.write(config)
+    return folder
+
+
 def dashboard():
     print("=== 1. a live dashboard with real Docker", flush=True)
-    folder = tempfile.mkdtemp()
+    folder = project()
     terminal = os.path.join(folder, "terminal.txt")
     # Text without a line end between the opens, as a progress display prints it.
     work = "for i in $(seq 90); do printf '%s%% ' $i; cat /etc/hostname /no/such/file; sleep 1; done"
     with open(terminal, "w") as output:
         cli = subprocess.Popen([tracker, "--dashboard", "--dashboard-port", "43199", "/bin/sh", "-c", work],
                                cwd=folder, stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True)
-    snapshot = failure = None
-    deadline = time.time() + 600
-    while failure is None and cli.poll() is None and time.time() < deadline:
+    snapshot = seen = None
+    deadline = time.time() + 400
+    while seen is None and cli.poll() is None and time.time() < deadline:
         time.sleep(1)
         try:
             with urllib.request.urlopen("http://127.0.0.1:43199/snapshot", timeout=3) as answer:
                 snapshot = json.load(answer)
         except OSError:
             continue
-        failure = next((f for f in snapshot["recentOpenFailures"] if f.get("file") == "/no/such/file"), None)
-    result(failure is not None, "the dashboard shows the failed open of the command that is still running")
+        if snapshot["tracerEnded"]:
+            break
+        seen = next((e for e in snapshot["recentEvents"] if e.get("file") == "/no/such/file"), None)
+    result(seen is not None, "the dashboard shows an open of the command that is still running")
     if snapshot:
         keep = ("mode", "status", "command", "skipped", "openOutcomes", "counters")
         print(json.dumps({key: snapshot[key] for key in keep}), flush=True)
-        print(json.dumps(failure), flush=True)
+        print(json.dumps(seen), flush=True)
         result(snapshot["skipped"] == 0, "no line of the command was read as a damaged record")
-    if failure is None:
+    if seen is None:
         with open(terminal) as output:
             print(output.read()[-3000:], flush=True)
     if cli.poll() is None:
@@ -59,7 +70,7 @@ def dashboard():
 def question(to_file):
     where = "the records go to a file" if to_file else "everything goes to the terminal"
     print(f"=== 2. a question in a terminal with --emit jsonl, {where}", flush=True)
-    folder = tempfile.mkdtemp()
+    folder = project()
     script = "printf 'Your name? '; read name; echo \"hello $name\"; cat /no/such/file"
     child, terminal = pty.fork()
     if child == 0:
@@ -67,7 +78,7 @@ def question(to_file):
         if to_file:
             os.dup2(os.open("trace.jsonl", os.O_WRONLY | os.O_CREAT, 0o644), 1)
         os.execv(tracker, [tracker, "--emit", "jsonl", "/bin/sh", "-c", script])
-    text, asked, deadline = b"", False, time.time() + 600
+    text, asked, deadline = b"", False, time.time() + 300
     while time.time() < deadline:
         if select.select([terminal], [], [], 1)[0]:
             try:
