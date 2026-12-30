@@ -1,5 +1,9 @@
 # In-container alpha validation
 
+## Alpha.8 release verification
+
+The [tag workflow](https://github.com/givtaj/ebpf-tracker/actions/workflows/release.yml?query=branch%3Av0.2.0-alpha.8) runs the strict release gate, builds the three host CLI archives, builds and tests the two native runtime packages, including the eight capture cases and the Axum/PostgreSQL acceptance on Bookworm's bpftrace 0.17, and runs `ebpf-tracker replay --example` from the assembled Linux archive with a fresh cache. The [release verification record on main](https://github.com/givtaj/ebpf-tracker/blob/main/docs/alpha-validation.md) tracks the subsequent public downloads.
+
 ## Published alpha.7 — 2026-12-19
 
 **Passed.** The publicly downloaded Intel macOS host CLI replayed the bundled

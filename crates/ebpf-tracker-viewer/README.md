@@ -163,6 +163,14 @@ The server binds to `127.0.0.1` by default. `--host` selects another address:
 cargo viewer --host 0.0.0.0 --replay logs/ebpf-tracker-YYYYMMDD-HHMMSS.log
 ```
 
+The viewer answers only requests made to its own address: `localhost`, an IP
+address or the name given with `--host`. Under any other name it returns 403,
+so open a viewer on another machine by that machine's IP address. A proxy in
+front of the viewer has to send such an address as `Host`. In a browser, only
+the viewer's own page can control a replay. Behind a proxy that another machine
+reaches without HTTPS, the controls work only when the proxy passes on the
+`Host` that the browser sent.
+
 Binding beyond loopback exposes an unauthenticated development UI and trace
 data. Do so only on a controlled network with external access controls. If the
 port is occupied, the viewer tries up to 16 subsequent ports. Browser opening

@@ -1,6 +1,6 @@
 # Axum In-Container Alpha
 
-Release line: `0.2.0-alpha.7`. See [alpha validation](./alpha-validation.md)
+Release line: `0.2.0-alpha.8`. See [alpha validation](./alpha-validation.md)
 for publication status and exact-artifact evidence. The selected workflow installs a
 native tracing agent inside an existing Bookworm application image and starts
 the Axum API through that agent. Roots supplied the reference Docker layout;
@@ -54,8 +54,9 @@ The repository supplies a standalone synthetic Axum/PostgreSQL example and a
 smoke test that installs the actual runtime package. The existing host CLI
 provides replay. Alpha.5 embeds a synthetic Axum trace that you can open with
 `ebpf-tracker replay --example` and host Node.js, without a checkout or Docker.
-Its prebuilt archives target Linux x86_64 and Intel macOS;
-ARM64 runtime-package support does not add an ARM64 host CLI archive.
+The prebuilt host CLI archives target Linux x86_64, Intel macOS and, from
+alpha.8, Apple Silicon macOS; ARM64 runtime-package support does not add a
+Linux ARM64 host CLI archive.
 `attach docker` remains a scaffold and is not used here.
 
 ## Acceptance Required Before Publication
