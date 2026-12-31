@@ -6,6 +6,7 @@ This file tracks notable repo changes in progress on this branch.
 
 ### Changed
 
+- The catalog example uses the runtime package of alpha.8.
 - `cargo viewer` and the in-container agent now also use 125 for their own errors. `cargo viewer` used to end with 1, or as Node.js ended, and the agent with 2 for wrong options. **A script that checks for these has to change.**
 - When Docker is missing, `ebpf-tracker` prints the reason alone, without its usage.
 
@@ -17,7 +18,7 @@ This file tracks notable repo changes in progress on this branch.
 - The session log now holds whole lines. Program output could land between a record and its line end, and a record could land behind text without a line end. A replay of the log could then skip that record.
 - `--dashboard` and `cargo viewer -- <command>` no longer drop options of your command. They used to remove every `--emit`, so `ebpf-tracker --dashboard cargo rustc -- --emit asm` ran `cargo rustc --`. `cargo viewer` also keeps an `--emit raw` given to `ebpf-tracker` itself, which the viewer cannot read, so leave that out.
 
-## v0.2.0-alpha.8 - 2026-12-28
+## v0.2.0-alpha.8 - 2026-12-29
 
 ### Added
 
@@ -45,7 +46,7 @@ This file tracks notable repo changes in progress on this branch.
 
 ### Verification
 
-- The catalog example now uses alpha.8. Its workflow downloaded the published amd64 package, checked its SHA-256 and recorded two sessions with it on a native amd64 runner. [Verification record](docs/alpha-validation.md#published-alpha8--2026-12-29)
+- The catalog example's workflow downloaded the published amd64 package, checked its SHA-256 and recorded two sessions with it on a native amd64 runner. The published Linux and Apple Silicon CLIs replayed the bundled example. The viewer needs Node.js 16.9.0 or newer, so it does not start with the 12.22.9 that Ubuntu 22.04 installs. [Verification record](docs/alpha-validation.md#published-alpha8--2026-12-29)
 
 ## v0.2.0-alpha.7 - 2026-12-19
 

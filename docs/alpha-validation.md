@@ -2,7 +2,9 @@
 
 ## Published alpha.8 — 2026-12-29
 
-**Published. The public amd64 runtime package passed a native run.** The
+**Passed, except with the old Node.js that Ubuntu 22.04 installs.** The public
+amd64 runtime package passed a native run, and the published Linux and Apple
+Silicon host CLIs replayed the bundled example. The
 annotated tag `v0.2.0-alpha.8` (`f25c08b663b869903ee12b719e8989ff20d0e481`)
 points to `f7a46ddc357cfda9ed550cafae06b6f9c2f0e67a`, the squash merge of
 [PR #33](https://github.com/givtaj/ebpf-tracker/pull/33). GitHub published the
@@ -33,16 +35,38 @@ control and one open that failed with `-2` / `ENOENT`. Both saved recordings
 passed the offline verification.
 [Catalog example run](https://github.com/givtaj/ebpf-tracker/actions/runs/52715135744)
 
-The three CLI archives and the arm64 package were not downloaded from the
-release for this record. The release workflow started each CLI on a runner of
-its own architecture before packing it, and the assembly job checked all five
-files before publishing.
+### Fresh public binary checks
+
+On 2026-12-30 the Linux and Apple Silicon host CLIs were downloaded from the
+release and ran `ebpf-tracker replay --example` on GitHub-hosted runners, whose
+own Node.js was removed first.
+
+| Download | Environment and observed result |
+| --- | --- |
+| Apple Silicon macOS CLI | **Passed** on macOS 26.7.3 with Node.js 26.15.1, from an empty directory outside any checkout with a new `EBPF_TRACKER_CACHE_DIR`. The viewer's files in that cache match the tag's byte for byte. [Run](https://github.com/givtaj/ebpf-tracker/actions/runs/52734855845/job/163213255868) |
+| Linux x86_64 CLI | **Passed** on Ubuntu 26.04 and 24.04 with the Node.js that Ubuntu installs, 22.22.1 and 18.19.1. The page was opened in Chrome, and once more without a network. [Ubuntu 26.04](https://github.com/givtaj/ebpf-tracker/actions/runs/52727963946/job/163189965902) · [Ubuntu 24.04](https://github.com/givtaj/ebpf-tracker/actions/runs/52726868826/job/163186252871) |
+| Linux x86_64 CLI | **Failed** on Ubuntu 22.04 with the Node.js that Ubuntu installs, 12.22.9: `SyntaxError: Unexpected token '.'`, exit status 125. It passed there with Node.js 26.15.1. [First run](https://github.com/givtaj/ebpf-tracker/actions/runs/52726868826/job/163186252795) · [Second run](https://github.com/givtaj/ebpf-tracker/actions/runs/52727963946/job/163189966404) |
+
+The viewer needs Node.js 16.9.0 or newer. Nine versions were tried with the
+published Linux CLI: 16.8.0 and older failed, 16.9.0 and newer passed.
+[Run](https://github.com/givtaj/ebpf-tracker/actions/runs/52728690915/job/163192409237)
+
+On the Mac the browser opener was stubbed, and the viewer's `/snapshot`
+response reported **one failed open, one successful open and zero unknown
+outcomes**, with no skipped lines. `axum-worker` received `-2` / `ENOENT`
+opening `/data/fixture-missing-input.txt`. A request under another host name
+got a 403, and a SIGINT to the CLI alone closed the viewer too. The program is
+not notarized. The archive was given the quarantine mark that a browser sets,
+and the install guide's `xattr` command lifted it from the program.
 
 ### Public asset integrity
 
-The sizes and SHA-256 digests are GitHub's published metadata. After
-publication, the digests of the five binary assets matched the published
-`SHA256SUMS`.
+All six files were downloaded from the release on 2026-12-30. Their sizes and
+SHA-256 digests matched GitHub's published metadata, the five binary assets
+matched the published `SHA256SUMS`, and `scripts/verify-release-artifacts.sh`
+from the tag accepted the three CLI archives. The Intel macOS CLI and the arm64
+package were not run from this download. Before publishing, the release
+workflow had started that CLI and run the native gate on that package.
 
 | Asset | Bytes | SHA-256 |
 | --- | --- | --- |

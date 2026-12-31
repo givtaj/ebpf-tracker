@@ -27,7 +27,7 @@ This file tracks user-requested work and delegated agent tasks in progress on th
 
 ### Alpha.8 release
 
-- 2026-12-23 | Task: Prepare alpha.8 | Owner: Claude | Status: released. #21 to #29, #32 and #33 are merged; the tag `v0.2.0-alpha.8` on `f7a46dd` published the prerelease on 2026-12-29 at 17:09 UTC after every release job passed, and the catalog example passed with the published amd64 package on 2026-12-30 | Output: v0.2.0-alpha.8, PR #32, PR #33 and `docs/alpha-validation.md`
+- 2026-12-23 | Task: Prepare alpha.8 | Owner: Claude | Status: released. #21 to #29, #32 and #33 are merged; the tag `v0.2.0-alpha.8` on `f7a46dd` published the prerelease on 2026-12-29 at 17:09 UTC after every release job passed, and the catalog example passed with the published amd64 package on 2026-12-30. Written on 2026-12-31 at 10:29 CET: the published Linux and Apple Silicon CLIs had replayed the bundled example on new GitHub machines. Two problems had shown there and were open: the viewer needs Node.js 16.9.0 or newer, and Ubuntu 22.04 installs 12.22.9; Safari unpacks the downloaded archive by itself, so the install guide's digest check finds no archive | Output: v0.2.0-alpha.8, PR #32, PR #33 and `docs/alpha-validation.md`
 
 ### Alpha.7 release
 
