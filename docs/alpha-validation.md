@@ -1,8 +1,57 @@
 # In-container alpha validation
 
-## Alpha.8 release verification
+## Published alpha.8 — 2026-12-29
 
-The [tag workflow](https://github.com/givtaj/ebpf-tracker/actions/workflows/release.yml?query=branch%3Av0.2.0-alpha.8) runs the strict release gate, builds the three host CLI archives, builds and tests the two native runtime packages, including the eight capture cases and the Axum/PostgreSQL acceptance on Bookworm's bpftrace 0.17, and runs `ebpf-tracker replay --example` from the assembled Linux archive with a fresh cache. The [release verification record on main](https://github.com/givtaj/ebpf-tracker/blob/main/docs/alpha-validation.md) tracks the subsequent public downloads.
+**Published. The public amd64 runtime package passed a native run.** The
+annotated tag `v0.2.0-alpha.8` (`f25c08b663b869903ee12b719e8989ff20d0e481`)
+points to `f7a46ddc357cfda9ed550cafae06b6f9c2f0e67a`, the squash merge of
+[PR #33](https://github.com/givtaj/ebpf-tracker/pull/33). GitHub published the
+prerelease at 17:09:32 UTC.
+[Release and downloads](https://github.com/givtaj/ebpf-tracker/releases/tag/v0.2.0-alpha.8)
+
+The CI on `f7a46dd` and the tag CI passed on the first attempt; jobs that run
+only on other refs were skipped. The release workflow ran from 2026-12-28
+19:11:37 to 2026-12-29 17:09:42 UTC and took six attempts, because no
+GitHub-hosted macOS runner took the two macOS builds at first: the Intel build
+ran on the second attempt and the Apple Silicon build on the sixth. Every job
+that got a runner passed: strict validation, three CLI builds, both native
+runtime-package gates, asset assembly and publication. The runtime-package
+gates ran the eight capture cases and the Axum/PostgreSQL acceptance on
+Bookworm's bpftrace 0.17, and the assembly job ran
+`ebpf-tracker replay --example` from the unpacked Linux archive with a fresh
+cache.
+[CI on main](https://github.com/givtaj/ebpf-tracker/actions/runs/52306668980) · [Tag CI](https://github.com/givtaj/ebpf-tracker/actions/runs/52365833845) · [Release workflow](https://github.com/givtaj/ebpf-tracker/actions/runs/52365833825)
+
+### Public amd64 package on a native runner
+
+On 2026-12-30 the workflow of the
+[catalog example](../examples/axum-catalog/README.md) downloaded the amd64
+package from the release on a native amd64 runner, checked its SHA-256,
+installed it in a Bookworm image and traced two sessions with it. The first
+recorded one successful open of the control file. The second recorded the same
+control and one open that failed with `-2` / `ENOENT`. Both saved recordings
+passed the offline verification.
+[Catalog example run](https://github.com/givtaj/ebpf-tracker/actions/runs/52715135744)
+
+The three CLI archives and the arm64 package were not downloaded from the
+release for this record. The release workflow started each CLI on a runner of
+its own architecture before packing it, and the assembly job checked all five
+files before publishing.
+
+### Public asset integrity
+
+The sizes and SHA-256 digests are GitHub's published metadata. After
+publication, the digests of the five binary assets matched the published
+`SHA256SUMS`.
+
+| Asset | Bytes | SHA-256 |
+| --- | --- | --- |
+| `SHA256SUMS` | 591 | `bf9d3f592e169935c7da37f7045e4354f38ac51b5f0836490d2aa339d7bcb6ec` |
+| `ebpf-tracker-runtime_0.2.0-alpha.8_amd64.deb` | 349,868 | `7e5aeacaef3c8fe79edb579b79e04cceead1446f84ccec6a569495cca59263a2` |
+| `ebpf-tracker-runtime_0.2.0-alpha.8_arm64.deb` | 321,704 | `c51d366f431884f473eb6998ec73332efb3c4530b3de5f50d8542b5206640939` |
+| `ebpf-tracker-v0.2.0-alpha.8-aarch64-apple-darwin.tar.gz` | 2,655,922 | `8fc31b4c63d5915075b3c36c94ba9c9bf60dd487df7f0639969fa7103cf3acba` |
+| `ebpf-tracker-v0.2.0-alpha.8-x86_64-apple-darwin.tar.gz` | 2,743,178 | `cda1863eae5395699ad7a35035497641d0f4debe7e60b4a5b13cde98ce36ebe5` |
+| `ebpf-tracker-v0.2.0-alpha.8-x86_64-unknown-linux-gnu.tar.gz` | 2,889,997 | `27448b3a9d2a7e1915e78ceff5a590ab3cf4f1f910ddae51562fef0e5d7381e4` |
 
 ## Published alpha.7 — 2026-12-19
 
