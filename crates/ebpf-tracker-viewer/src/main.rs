@@ -1,14 +1,17 @@
 use std::env;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Command, Stdio};
 use std::thread;
+
+/// Exit status when the viewer or Node.js failed, as in `ebpf-tracker`.
+const VIEWER_FAILED: i32 = 125;
 
 fn main() {
     match run() {
         Ok(code) => std::process::exit(code),
         Err(err) => {
             eprintln!("{err}");
-            std::process::exit(1);
+            std::process::exit(VIEWER_FAILED);
         }
     }
 }
@@ -53,7 +56,7 @@ fn run() -> Result<i32, String> {
         .map_err(|_| "viewer stderr forwarding thread panicked".to_string())?;
     err_result.map_err(|err| format!("viewer stderr forwarding failed: {err}"))?;
 
-    Ok(exit_code(status))
+    Ok(if status.success() { 0 } else { VIEWER_FAILED })
 }
 
 fn print_usage() {
@@ -174,22 +177,6 @@ fn try_open_browser(url: &str) -> Result<(), String> {
         .map_err(|err| format!("failed to launch browser for {url}: {err}"))?;
 
     Ok(())
-}
-
-fn exit_code(status: ExitStatus) -> i32 {
-    if let Some(code) = status.code() {
-        return code;
-    }
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        if let Some(signal) = status.signal() {
-            return 128 + signal;
-        }
-    }
-
-    1
 }
 
 #[cfg(test)]

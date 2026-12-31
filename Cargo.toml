@@ -45,6 +45,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 toml = "0.8"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [[bin]]
 name = "ebpf-tracker"
 path = "src/main.rs"

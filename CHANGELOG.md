@@ -4,13 +4,21 @@ This file tracks notable repo changes in progress on this branch.
 
 ## Unreleased
 
+### Changed
+
+- The catalog example uses the runtime package of alpha.8.
+- `cargo viewer` and the in-container agent now also use 125 for their own errors. `cargo viewer` used to end with 1, or as Node.js ended, and the agent with 2 for wrong options. **A script that checks for these has to change.**
+- When Docker is missing, `ebpf-tracker` prints the reason alone, without its usage.
+
 ### Fixed
 
+- A SIGINT or SIGTERM to `ebpf-tracker` now stops the traced command too, with and without `--dashboard`. It could go on in its container before, also after Ctrl-C. The CLI has Docker stop the container, waits for that and then ends by the same signal. [Stopping a run](docs/cli.md#stopping-a-run)
+- `cargo viewer -- -tool` runs a command whose name begins with a dash again. Since an unknown option is an error, it ended with 125.
 - With `--emit jsonl` and the default transport, what the traced program prints no longer changes the JSON lines on `stdout`. Text without a line end, such as a progress display, used to swallow the next record without a count, and a program line such as `@total: 7` was read as a trace total. Program output still goes to `stderr`, and a terminal now shows it at once, also a question that waits for its answer. The fix is in the tracing image. If you use a compose file of your own, through `EBPF_TRACKER_COMPOSE_FILE` or as `docker-compose.bpftrace.yml` in the current folder, put the new `scripts/exec-target-from-env.rs` into its folder.
 - The session log now holds whole lines. Program output could land between a record and its line end, and a record could land behind text without a line end. A replay of the log could then skip that record.
 - `--dashboard` and `cargo viewer -- <command>` no longer drop options of your command. They used to remove every `--emit`, so `ebpf-tracker --dashboard cargo rustc -- --emit asm` ran `cargo rustc --`. `cargo viewer` also keeps an `--emit raw` given to `ebpf-tracker` itself, which the viewer cannot read, so leave that out.
 
-## v0.2.0-alpha.8 - 2026-12-28
+## v0.2.0-alpha.8 - 2026-12-29
 
 ### Added
 
@@ -38,7 +46,7 @@ This file tracks notable repo changes in progress on this branch.
 
 ### Verification
 
-- The catalog example now uses alpha.8. Its workflow downloaded the published amd64 package, checked its SHA-256 and recorded two sessions with it on a native amd64 runner. [Verification record](docs/alpha-validation.md#published-alpha8--2026-12-29)
+- The catalog example's workflow downloaded the published amd64 package, checked its SHA-256 and recorded two sessions with it on a native amd64 runner. The published Linux and Apple Silicon CLIs replayed the bundled example. The viewer needs Node.js 16.9.0 or newer, so it does not start with the 12.22.9 that Ubuntu 22.04 installs. [Verification record](docs/alpha-validation.md#published-alpha8--2026-12-29)
 
 ## v0.2.0-alpha.7 - 2026-12-19
 

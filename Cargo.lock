@@ -116,6 +116,7 @@ dependencies = [
  "ebpf-tracker-events",
  "ebpf-tracker-perf",
  "ebpf-tracker-viewer",
+ "libc",
  "serde",
  "serde_json",
  "toml",
